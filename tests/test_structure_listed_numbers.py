@@ -72,7 +72,7 @@ def listing(*numbers):
     return [{"kind": "list_item", "text": f"{number}. Matter"} for number in numbers]
 
 
-def body(contents, lines, rules=structure.NG_FEDERAL_ACT):
+def structured(contents, lines, rules=structure.NG_FEDERAL_ACT):
     """An Act with no part heading, whose contents are given as units."""
     enacted = "ENACTED by the National Assembly of the Federal Republic of Nigeria—"
     units = [
@@ -80,10 +80,14 @@ def body(contents, lines, rules=structure.NG_FEDERAL_ACT):
         {"kind": "heading", "text": "ARRANGEMENT OF SECTIONS", "rank": 2},
         *contents,
         {"kind": "paragraph", "text": enacted},
-        *({"kind": "paragraph", "text": line} for line in lines),
+        *(line if isinstance(line, dict) else {"kind": "paragraph", "text": line} for line in lines),
     ]
     pages = [{"page": 1, "units": units}]
-    found = structure.derive(serialize.serialize(pages), pages, rules, "en")
+    return structure.derive(serialize.serialize(pages), pages, rules, "en")
+
+
+def body(contents, lines):
+    found = structured(contents, lines)
     sections = [n.locator for n in found.nodes if n.kind == "section"]
     return sections, {i.code for i in found.issues if i.level == "error"}
 
@@ -128,6 +132,46 @@ def test_a_section_lost_in_an_unclosed_quotation_is_an_error():
 def test_a_contents_line_without_its_full_stop_lists_its_section_and_makes_no_entry():
     contents = [*listing(1), {"kind": "list_item", "text": "2 Repeal, etc."}, *listing(3)]
     assert body(contents, numbered(["1.", "2: (1)", "3: (1)"])) == (["sec_1", "sec_2", "sec_3"], set())
+
+
+def heading(text):
+    return {"kind": "heading", "text": text, "rank": 3}
+
+
+SCHEDULED = [
+    *listing(1, 2, 3),
+    {"kind": "list_item", "text": "FIRST SCHEDULE"},
+    {"kind": "list_item", "text": "4. Quorum"},
+]
+
+
+@pytest.mark.parametrize("quoted", ["3 - (1)", "3."])
+def test_an_unmarked_quotation_and_the_real_section_never_merge(quoted):
+    amends = "2. Section 3 of the Principal Act now reads as follows—"
+    lines = ["1. The" + WORDS, amends, *numbered([quoted, "3 - (1)", "4 - (1)"])]
+    assert body(listing(1, 2, 3, 4), lines)[1] == {"section_numbered_again"}
+
+
+def test_a_numbered_recital_before_section_1_is_an_error():
+    lines = ["1 - Whereas the Assembly desires to regulate affairs;", *numbered(["1 - (1)", "2 - (1)"])]
+    assert body(listing(1, 2), lines)[1] == {"section_numbered_again"}
+
+
+def test_a_heading_never_opens_the_body_nor_is_a_lost_section():
+    recital = [heading("1 - PRELIMINARY RECITAL"), "Whereas the Assembly desires to act;"]
+    found = structured(listing(1, 2), [*recital, *numbered(["1.", "2."])])
+    preamble = next(n for n in found.nodes if n.kind == "preamble")
+    assert len(preamble.leaves) == 3
+    lines = [*numbered(["1.", "2.", "3."]), heading("4 - MISCELLANEOUS")]
+    assert body(SCHEDULED, lines) == (["sec_1", "sec_2", "sec_3"], set())
+
+
+def test_numbers_listed_under_a_schedule_and_dates_list_no_section():
+    lines = [*numbered(["1.", "2.", "3."]), "4 - (1) The quorum" + WORDS]
+    assert body(SCHEDULED, lines) == (["sec_1", "sec_2", "sec_3"], set())
+    dated = [*listing(1, 2), {"kind": "list_item", "text": "15 March 2004 commencement date"}]
+    lines = [*numbered(["1.", "2."]), "15: March 2004 is the appointed day."]
+    assert body(dated, lines) == (["sec_1", "sec_2"], set())
 
 
 def test_no_other_rules_read_them():

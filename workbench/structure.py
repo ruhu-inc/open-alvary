@@ -405,7 +405,10 @@ LISTED_SECTION = re.compile(
 )
 # A contents line whose number lost its full stop ("23 Repeal, etc. of 2003 No. 7."): it lists section 23 for
 # LISTED_SECTION alone, and makes no contents entry.
-BARE_ENTRY = re.compile(r"^(\d{1,3}[A-Z]{0,2})[ ]+(?=[A-Z])")
+BARE_ENTRY = re.compile(
+    r"^(\d{1,3}[A-Z]{0,2})[ ]+(?=[A-Z])"
+    r"(?!(?:January|February|March|April|May|June|July|August|September|October|November|December),?[ ]+\d{4})"
+)
 # A line that opens with a printed number of any common style: "1.", "1)", "(1)", "(a)", "1.1", "A.", "i.".
 PRINTED_NUMBER = re.compile(r"^(?:\d{1,3}(?:\.\d{1,3})*[.)]?|\(\w{1,4}\)|[A-Z]\.|[ivx]{1,4}\.)(?=\s|[—–])")
 PART = re.compile(r"^PART\s+([IVXLC]+|\d+)\b\s*[—–:.-]?\s*(.*)$", re.S)
@@ -2845,17 +2848,24 @@ class ActBuilder(Builder):
         return int(found.group(1)), len(found.group(2)), found.group(2)
 
     def listed_keys(self) -> set[tuple[int, int, str]]:
-        """The sections the contents list, a line that lost its full stop included (BARE_ENTRY)."""
-        keys = set()
+        """The sections the contents list, a line that lost its full stop included (BARE_ENTRY), as far as the first
+        schedule they list: the numbers under a schedule are its paragraphs'."""
+        found: list[
+            tuple[int, str | None]
+        ] = []  # each line's place, and the section it lists (None: a schedule)
         for contents in (n for n in self.root.walk() if n.kind == "contents"):
             for node in contents.walk():
                 if node.kind == "contents_entry":
-                    found = re.match(r"sec_(\d{1,3}[A-Z]{0,2})$", node.target or "")
-                    keys |= {self.section_key(found.group(1))} if found else set()
+                    target = node.target or ""
+                    if target.startswith("sch_"):
+                        found.append((node.leaves[0], None))
+                    elif section := re.match(r"sec_(\d{1,3}[A-Z]{0,2})$", target):
+                        found.append((node.leaves[0], section.group(1)))
                 else:
-                    lines = (BARE_ENTRY.match(self.leaves[i].text) for i in node.leaves)
-                    keys |= {self.section_key(found.group(1)) for found in lines if found}
-        return keys
+                    lines = ((i, BARE_ENTRY.match(self.leaves[i].text)) for i in node.leaves)
+                    found += [(i, line.group(1)) for i, line in lines if line]
+        end = min((i for i, number in found if number is None), default=len(self.leaves))
+        return {self.section_key(number) for i, number in found if number is not None and i < end}
 
     def listed_line(self, leaf: Leaf) -> re.Match | None:
         """A line that opens with a number printed with a hyphen or a colon, where the family reads them."""
@@ -2869,6 +2879,7 @@ class ActBuilder(Builder):
         return bool(
             found
             and found.group(1) == "1"
+            and self.unit(leaf).get("kind") != "heading"
             and self.unit(leaf).get("level") in (None, 0)
             and self.section_key("1") in self.listed_keys()
         )
@@ -2889,41 +2900,49 @@ class ActBuilder(Builder):
 
     def check_listed(self) -> None:
         """Errors for the lines LISTED_SECTION matches that did not settle: a section the contents list that no line
-        opened, its words read into another provision, or one numbered again after such a line opened it."""
-        listed = self.listed_keys()
+        opened, its words read into another provision, or one numbered again after such a line opened it. A heading
+        opens no section in these families, and is none."""
+        listed, openers = self.listed_keys(), dict(self.listed_opened)
+        again = {locator for locator in openers if f"{locator}_2" in self.locators}
         for node in self.root.walk():
-            above, inside = node, set()
+            above, kinds, inside = node, set(), set()
             while above is not None:
-                inside.add(above.kind)
+                kinds.add(above.kind)
+                inside.add(above.locator)
                 above = above.parent
-            if inside & {"contents", "schedule", "notice"}:
+            if kinds & {"contents", "schedule", "notice"}:
                 continue
             for index in node.leaves:
                 leaf = self.leaves[index]
-                found = self.listed_line(leaf)
-                if (
-                    found
-                    and self.unit(leaf).get("level") in (None, 0)
-                    and self.section_key(found.group(1)) in listed
-                    and f"sec_{slug(found.group(1))}" not in self.locators
-                ):
-                    self.issue(
-                        "error",
-                        "section_out_of_place",
-                        leaf,
-                        f"“{leaf.text[:24]}…” opens section {found.group(1)}, which the contents list, but it was not "
-                        "the next one due: the pages may be out of order, a section before it may be missing, or a "
-                        "quotation may have lost its closing mark",
-                    )
-        for locator, leaf in self.listed_opened:
-            if f"{locator}_2" in self.locators:
-                self.issue(
-                    "error",
-                    "section_numbered_again",
-                    leaf,
-                    f"“{leaf.text[:24]}…” was read as {locator}, which is numbered again later: one of the two may "
-                    "be a note or quoted text",
-                )
+                found, unit = self.listed_line(leaf), self.unit(leaf)
+                if not found or unit.get("kind") == "heading" or unit.get("level") not in (None, 0):
+                    continue
+                locator = f"sec_{slug(found.group(1))}"
+                if locator not in self.locators:
+                    if self.section_key(found.group(1)) in listed:
+                        self.issue(
+                            "error",
+                            "section_out_of_place",
+                            leaf,
+                            f"“{leaf.text[:24]}…” opens section {found.group(1)}, which the contents list, but it was "
+                            "not the next one due: the pages may be out of order, a section before it may be missing, "
+                            "or a quotation may have lost its closing mark",
+                        )
+                elif "quotation" in kinds or openers.get(locator) is leaf:
+                    continue
+                elif locator in openers:
+                    again.add(locator)
+                elif locator in inside and found.group(2):  # "3 - (1) …" read into the "3." just before it
+                    openers[locator] = leaf
+                    again.add(locator)
+        for locator in sorted(again):
+            leaf = openers[locator]
+            self.issue(
+                "error",
+                "section_numbered_again",
+                leaf,
+                f"“{leaf.text[:24]}…”: {locator} is numbered twice, and one of the two may be a note or quoted text",
+            )
 
     def indented_section(self, leaf: Leaf, section: re.Match) -> None:
         """Warn of a section's number on an indented line where it is the next section and the contents list it:

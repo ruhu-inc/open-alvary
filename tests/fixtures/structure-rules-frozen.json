@@ -54,6 +54,15 @@
    "flags": 50,
    "re": "^the\\s+.+\\bact(?:,?\\s+\\d{4})?$"
   },
+  "ADDS_TO": {
+   "dict": {
+    "\"ng-guidance-2\"": {
+     "set": [
+      "ng-guidance-1"
+     ]
+    }
+   }
+  },
   "AHEAD": 5,
   "AMENDS_WITH": {
    "flags": 50,
@@ -1459,7 +1468,7 @@
   },
   "BARE_ENTRY": {
    "flags": 32,
-   "re": "^(\\d{1,3}[A-Z]{0,2})[ ]+(?=[A-Z])"
+   "re": "^(\\d{1,3}[A-Z]{0,2})[ ]+(?=[A-Z])(?!(?:January|February|March|April|May|June|July|August|September|October|November|December),?[ ]+\\d{4})"
   },
   "BARE_SECTION": {
    "flags": 32,
@@ -1533,6 +1542,10 @@
    "flags": 32,
    "re": "\\s*[—–-]?\\s*(\\((?:[a-z]{1,2}|\\d{1,3})\\))(?=\\s)"
   },
+  "DECIMAL_UNSPACED": {
+   "flags": 32,
+   "re": "^(\\d{1,3}(?:\\.\\d{1,3}){1,5})(?:\\.?(?=\\s|$|[—–])|\\.(?=[A-Z][a-z]))"
+  },
   "DEFINES": "(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))",
   "DEFINITION": {
    "flags": 32,
@@ -1586,6 +1599,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": false,
       "decimal": false,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -1695,6 +1709,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": false,
       "decimal": false,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -1807,6 +1822,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": false,
       "decimal": false,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -1916,6 +1932,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": true,
       "decimal": false,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -2031,6 +2048,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": true,
       "decimal": true,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -2146,6 +2164,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": true,
       "decimal": false,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -2261,6 +2280,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": false,
       "decimal": false,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -2367,6 +2387,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": true,
       "decimal": true,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -2483,6 +2504,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": false,
       "decimal": false,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
@@ -2592,6 +2614,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": false,
       "decimal": false,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
@@ -2695,6 +2718,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": false,
       "decimal": false,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
@@ -2801,6 +2825,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": false,
       "decimal": false,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
@@ -2904,6 +2929,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": true,
       "decimal": true,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -2999,6 +3025,123 @@
       "worded": null
      }
     },
+    "\"ng-guidance-2\"": {
+     "dataclass": "Drafting",
+     "fields": {
+      "amends": {
+       "flags": 50,
+       "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$"
+      },
+      "amends_inline": null,
+      "bare_numbers": false,
+      "certificate": {
+       "flags": 50,
+       "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)"
+      },
+      "clause": null,
+      "contents": {
+       "flags": 34,
+       "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+      },
+      "contents_after_preamble": false,
+      "contents_end_on_repeat": true,
+      "decimal": true,
+      "decimal_unspaced": true,
+      "definition": {
+       "flags": 32,
+       "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+      },
+      "dotted_romans": false,
+      "enacting": null,
+      "endnotes": null,
+      "front_until_contents": true,
+      "headings_above": false,
+      "languages": null,
+      "late_headings": false,
+      "lettered_parts": false,
+      "listed_numbers": false,
+      "lone_section": false,
+      "long_decimal_ends_contents": false,
+      "long_entry_ends_contents": true,
+      "margin_words": true,
+      "margin_words_ahead": null,
+      "masthead": null,
+      "notices": [
+       {
+        "flags": 34,
+        "re": "^(?:extraordinary\\s+)?unity\\s+and\\s+faith\\b"
+       },
+       {
+        "flags": 34,
+        "re": "^explanatory\\s+memorandum\\b"
+       }
+      ],
+      "numbered_headings": true,
+      "part": {
+       "flags": 48,
+       "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+      },
+      "parts_in_chapters": false,
+      "preamble": {
+       "flags": 34,
+       "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+      },
+      "provisions_required": false,
+      "quotations": false,
+      "quoted_ends": {
+       "flags": 32,
+       "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+      },
+      "quoted_strictly": false,
+      "recent_repeat_continues": 0,
+      "reference": {
+       "flags": 50,
+       "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+      },
+      "reference_any_unit": true,
+      "restarting": {
+       "flags": 32,
+       "re": "^(?:ORDER|Order)\\s"
+      },
+      "romans_by_neighbours": false,
+      "running_heads": true,
+      "schedule": {
+       "flags": 34,
+       "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+      },
+      "schedule_continued": null,
+      "schedule_line": null,
+      "schedule_reference": null,
+      "schedule_titles_inline": true,
+      "schedules_after_close": true,
+      "schedules_heading": {
+       "flags": 34,
+       "re": "^SCHEDULES\\s*$"
+      },
+      "section": {
+       "flags": 32,
+       "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-]|[A-Z][a-z])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+      },
+      "signed_lines": null,
+      "single_marks": false,
+      "subsection_ends_contents": false,
+      "title": {
+       "flags": 32,
+       "re": "^(?!(?:PART|CHAPTER|ORDER|ARRANGEMENT|SCHEDULE|TABLE)\\b)(?:[A-Z0-9][A-Z0-9 ,.'’()&/-]*\\s(?:REGULATIONS?|RULES|ORDER|DIRECTIONS?|GUIDELINES?)(?:,?\\s*\\d{4})?\\.?|(?:REGULATIONS?|RULES|GUIDELINES?|DIRECTIONS?)\\s(?:ON|FOR|OF)\\s[A-Z0-9 ,.'’()&/-]+)$"
+      },
+      "title_chapter": {
+       "flags": 34,
+       "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+      },
+      "title_chapter_follows": {
+       "flags": 34,
+       "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+      },
+      "unbroken": false,
+      "unheaded_contents": false,
+      "worded": null
+     }
+    },
     "\"ng-subsidiary-1\"": {
      "dataclass": "Drafting",
      "fields": {
@@ -3020,6 +3163,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": true,
       "decimal": true,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -3136,6 +3280,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": true,
       "decimal": true,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -3250,6 +3395,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": true,
       "decimal": true,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -3367,6 +3513,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": true,
       "decimal": true,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -3507,6 +3654,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": false,
       "decimal": false,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -3639,6 +3787,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": false,
       "decimal": false,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -3748,6 +3897,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": true,
       "decimal": true,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -3865,6 +4015,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": true,
       "decimal": true,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -4002,6 +4153,7 @@
       "contents_after_preamble": true,
       "contents_end_on_repeat": false,
       "decimal": false,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -4110,6 +4262,7 @@
       "contents_after_preamble": true,
       "contents_end_on_repeat": false,
       "decimal": false,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -4223,6 +4376,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": true,
       "decimal": true,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -4340,6 +4494,7 @@
       "contents_after_preamble": false,
       "contents_end_on_repeat": true,
       "decimal": true,
+      "decimal_unspaced": false,
       "definition": {
        "flags": 32,
        "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -4453,6 +4608,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -4584,6 +4740,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -4696,6 +4853,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -4821,6 +4979,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -4944,6 +5103,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -5121,6 +5281,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -5298,6 +5459,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -5444,6 +5606,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
@@ -5550,6 +5713,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
@@ -5666,6 +5830,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -5792,6 +5957,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
@@ -5902,6 +6068,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
@@ -5987,6 +6154,124 @@
   "NG_FEDERAL_ACT": "ng-federal-act-1",
   "NG_FEDERAL_ACT_2": "ng-federal-act-2",
   "NG_GUIDANCE": "ng-guidance-1",
+  "NG_GUIDANCE_2": "ng-guidance-2",
+  "NG_GUIDANCE_2_DRAFTING": {
+   "dataclass": "Drafting",
+   "fields": {
+    "amends": {
+     "flags": 50,
+     "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$"
+    },
+    "amends_inline": null,
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 50,
+     "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)"
+    },
+    "clause": null,
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": true,
+    "decimal": true,
+    "decimal_unspaced": true,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "endnotes": null,
+    "front_until_contents": true,
+    "headings_above": false,
+    "languages": null,
+    "late_headings": false,
+    "lettered_parts": false,
+    "listed_numbers": false,
+    "lone_section": false,
+    "long_decimal_ends_contents": false,
+    "long_entry_ends_contents": true,
+    "margin_words": true,
+    "margin_words_ahead": null,
+    "masthead": null,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^(?:extraordinary\\s+)?unity\\s+and\\s+faith\\b"
+     },
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": true,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "provisions_required": false,
+    "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
+    "quoted_strictly": false,
+    "recent_repeat_continues": 0,
+    "reference": {
+     "flags": 50,
+     "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+    },
+    "reference_any_unit": true,
+    "restarting": {
+     "flags": 32,
+     "re": "^(?:ORDER|Order)\\s"
+    },
+    "romans_by_neighbours": false,
+    "running_heads": true,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_continued": null,
+    "schedule_line": null,
+    "schedule_reference": null,
+    "schedule_titles_inline": true,
+    "schedules_after_close": true,
+    "schedules_heading": {
+     "flags": 34,
+     "re": "^SCHEDULES\\s*$"
+    },
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-]|[A-Z][a-z])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "signed_lines": null,
+    "single_marks": false,
+    "subsection_ends_contents": false,
+    "title": {
+     "flags": 32,
+     "re": "^(?!(?:PART|CHAPTER|ORDER|ARRANGEMENT|SCHEDULE|TABLE)\\b)(?:[A-Z0-9][A-Z0-9 ,.'’()&/-]*\\s(?:REGULATIONS?|RULES|ORDER|DIRECTIONS?|GUIDELINES?)(?:,?\\s*\\d{4})?\\.?|(?:REGULATIONS?|RULES|GUIDELINES?|DIRECTIONS?)\\s(?:ON|FOR|OF)\\s[A-Z0-9 ,.'’()&/-]+)$"
+    },
+    "title_chapter": {
+     "flags": 34,
+     "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+    },
+    "title_chapter_follows": {
+     "flags": 34,
+     "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+    },
+    "unbroken": false,
+    "unheaded_contents": false,
+    "worded": null
+   }
+  },
   "NG_GUIDANCE_TYPES": [
    "guideline",
    "circular"
@@ -6012,6 +6297,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -6589,6 +6875,10 @@
    "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
   },
   "SECTION_DEPTH": 0,
+  "SECTION_UNSPACED": {
+   "flags": 32,
+   "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-]|[A-Z][a-z])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+  },
   "SENTENCE_VERBS": {
    "set": [
     "applies",
@@ -6664,6 +6954,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -6817,6 +7108,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -6967,6 +7259,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -7099,6 +7392,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -7317,6 +7611,7 @@
     "contents_after_preamble": true,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -7433,6 +7728,7 @@
     "contents_after_preamble": true,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -7558,6 +7854,7 @@
     "contents_after_preamble": true,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -7686,6 +7983,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -8807,6 +9105,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -9164,6 +9463,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -9276,6 +9576,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -9385,6 +9686,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -9500,6 +9802,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -9615,6 +9918,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -9730,6 +10034,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -9915,6 +10220,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -10031,6 +10337,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
@@ -10140,6 +10447,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
@@ -10243,6 +10551,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
@@ -10349,6 +10658,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^[“\\\"‘']([^”\\\"’']{1,120})[”\\\"’']\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means|includes|has|shall\\s+have|refers)\\b"
@@ -10452,6 +10762,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -10547,6 +10858,123 @@
     "worded": null
    }
   },
+  "ng-guidance-2": {
+   "dataclass": "Drafting",
+   "fields": {
+    "amends": {
+     "flags": 50,
+     "re": "\\b(?:substitut|insert|replac|add|alter)\\w*\\b.{0,240}?(?:\\bthe\\s+following(?:\\s+new)?(?:\\s+(?:(?:sub-?)?sections?|paragraphs?|definitions?|schedules?)(?:\\s*\\(\\w{1,4}\\))?)?|\\ba\\s+new\\b[^.:;—–]{0,80}?)\\s*[.:;]?\\s*[-—–]*\\s*$"
+    },
+    "amends_inline": null,
+    "bare_numbers": false,
+    "certificate": {
+     "flags": 50,
+     "re": "^(?:(?:made|issued|given|dated|signed|done)\\b(?:\\s+by\\b[^.]{0,80}?)?\\s+(?:at|this|the|on|in|under\\s+(?:my|our)\\s+hand)\\b(?!.*\\.{4})|explanatory\\s+note\\b)"
+    },
+    "clause": null,
+    "contents": {
+     "flags": 34,
+     "re": "^(?:arrangement\\s+of\\s+(?:sections|clauses|articles|paragraphs|regulations|rules|orders)\\b|(?:arrangement|(?:table\\s+of\\s+)?contents)\\s*[.:]?$)"
+    },
+    "contents_after_preamble": false,
+    "contents_end_on_repeat": true,
+    "decimal": true,
+    "decimal_unspaced": true,
+    "definition": {
+     "flags": 32,
+     "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
+    },
+    "dotted_romans": false,
+    "enacting": null,
+    "endnotes": null,
+    "front_until_contents": true,
+    "headings_above": false,
+    "languages": null,
+    "late_headings": false,
+    "lettered_parts": false,
+    "listed_numbers": false,
+    "lone_section": false,
+    "long_decimal_ends_contents": false,
+    "long_entry_ends_contents": true,
+    "margin_words": true,
+    "margin_words_ahead": null,
+    "masthead": null,
+    "notices": [
+     {
+      "flags": 34,
+      "re": "^(?:extraordinary\\s+)?unity\\s+and\\s+faith\\b"
+     },
+     {
+      "flags": 34,
+      "re": "^explanatory\\s+memorandum\\b"
+     }
+    ],
+    "numbered_headings": true,
+    "part": {
+     "flags": 48,
+     "re": "^(?:PART|Part|ORDER|Order)\\s+([IVXLC]+|\\d+)\\b(?!\\s+[a-z(])\\s*[—–:.-]?\\s*(.*)$"
+    },
+    "parts_in_chapters": false,
+    "preamble": {
+     "flags": 34,
+     "re": "^(?:commencement(?:\\s+date)?\\s*[.:]?\\s*(?:\\[|\\(|\\d|in\\s+(?:the\\s+)?exercise\\b)|in\\s+(?:the\\s+)?exercise\\s+of\\b|whereas\\b|now\\s+therefore\\b)"
+    },
+    "provisions_required": false,
+    "quotations": false,
+    "quoted_ends": {
+     "flags": 32,
+     "re": "[»\\\"”]\\s*[.;,]?\\s*$"
+    },
+    "quoted_strictly": false,
+    "recent_repeat_continues": 0,
+    "reference": {
+     "flags": 50,
+     "re": "^\\((?:regulations?|regs?\\.?|rules?|r\\.|paragraphs?|paras?\\.?|sections?|ss?\\.|orders?)\\s.{0,160}\\)\\.?$"
+    },
+    "reference_any_unit": true,
+    "restarting": {
+     "flags": 32,
+     "re": "^(?:ORDER|Order)\\s"
+    },
+    "romans_by_neighbours": false,
+    "running_heads": true,
+    "schedule": {
+     "flags": 34,
+     "re": "^(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\\s+(?:schedule|appendix|annex)|(?:schedule|appendix|annexure|annex)(?:\\s*[:.—–-]?\\s*([ivxlc]+|\\d+|(?-i:[A-Z]))(?!\\w))?)(?!\\w)(?!\\s+to\\s+the\\b)"
+    },
+    "schedule_continued": null,
+    "schedule_line": null,
+    "schedule_reference": null,
+    "schedule_titles_inline": true,
+    "schedules_after_close": true,
+    "schedules_heading": {
+     "flags": 34,
+     "re": "^SCHEDULES\\s*$"
+    },
+    "section": {
+     "flags": 32,
+     "re": "^(\\d{1,3}[A-Z]{0,2})\\.(?=\\s|$|[—–-]|[A-Z][a-z])\\s*(?:[—–-]\\s*)?(?:(\\((\\d{1,3}[A-Z]?)\\))(?=\\s|$))?"
+    },
+    "signed_lines": null,
+    "single_marks": false,
+    "subsection_ends_contents": false,
+    "title": {
+     "flags": 32,
+     "re": "^(?!(?:PART|CHAPTER|ORDER|ARRANGEMENT|SCHEDULE|TABLE)\\b)(?:[A-Z0-9][A-Z0-9 ,.'’()&/-]*\\s(?:REGULATIONS?|RULES|ORDER|DIRECTIONS?|GUIDELINES?)(?:,?\\s*\\d{4})?\\.?|(?:REGULATIONS?|RULES|GUIDELINES?|DIRECTIONS?)\\s(?:ON|FOR|OF)\\s[A-Z0-9 ,.'’()&/-]+)$"
+    },
+    "title_chapter": {
+     "flags": 34,
+     "re": "^(?:CHAPTER|CAP\\.?)\\s+[A-Z]?\\d{1,3}[A-Z]?$"
+    },
+    "title_chapter_follows": {
+     "flags": 34,
+     "re": "^laws\\s+of\\s+the\\s+federation\\s+of\\s+nigeria\\b"
+    },
+    "unbroken": false,
+    "unheaded_contents": false,
+    "worded": null
+   }
+  },
   "ng-subsidiary-1": {
    "dataclass": "Drafting",
    "fields": {
@@ -10568,6 +10996,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -10684,6 +11113,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -10867,6 +11297,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -10984,6 +11415,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -11124,6 +11556,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -11256,6 +11689,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -11365,6 +11799,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -11482,6 +11917,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])((?<=[“\\\"])[^”\\\"]{1,120}|[^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -11619,6 +12055,7 @@
     "contents_after_preamble": true,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -11727,6 +12164,7 @@
     "contents_after_preamble": true,
     "contents_end_on_repeat": false,
     "decimal": false,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -11840,6 +12278,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
@@ -11957,6 +12396,7 @@
     "contents_after_preamble": false,
     "contents_end_on_repeat": true,
     "decimal": true,
+    "decimal_unspaced": false,
     "definition": {
      "flags": 32,
      "re": "^(?:‘‘|''|[“\\\"‘'])([^”\\\"’']{1,120})(?:’’|''|[”\\\"’'])(?:\\s+(?:[^\\s.;:]+\\s+){0,5}?(?:means?|includes?|has|shall\\s+have|refers)\\b|[^;]{0,120}?\\bin\\s+(?:relation\\s+to|respect\\s+of)\\b[^;]{0,200}?(?:\\b(?:means?|includes?)\\b|[—–]$))"
