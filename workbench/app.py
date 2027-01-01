@@ -62,6 +62,7 @@ from workbench import (
     record_view,
     serialize,
     source_regions,
+    waiting,
 )
 from workbench import audit as audit_mod
 from workbench import languages as language_versions
@@ -3240,6 +3241,7 @@ def create_app(
         }
 
     editorial.install(app, store, library, review)
+    waiting.install(app, store, library, review)
 
     def status_leads(act_id: str) -> dict:
         """What the text and the collection suggest about a law's status and the later laws that changed it:

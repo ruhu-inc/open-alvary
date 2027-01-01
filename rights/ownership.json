@@ -1846,6 +1846,7 @@
     "review.component_detail_revision",
     "review.work_status_revision",
     "review.legal_event_revision",
+    "review.law_link_revision",
     "review.instruction_revision",
     "review.inclusion_decision",
     "review.citation_revision",
@@ -1897,7 +1898,8 @@
     "workbench.structure_edits",
     "workbench.structure_followups",
     "workbench.timing",
-    "workbench.traffic"
+    "workbench.traffic",
+    "workbench.waiting"
    ]
   },
   {
@@ -2105,7 +2107,8 @@
     "workbench.structure_edits",
     "workbench.structure_followups",
     "workbench.timing",
-    "workbench.traffic"
+    "workbench.traffic",
+    "workbench.waiting"
    ]
   }
  ],

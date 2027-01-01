@@ -326,6 +326,25 @@ legal_event_revision = Table(
     UniqueConstraint("event_id", "revision"),
 )
 
+# What people decide about a law named by a change and not held here (workbench.law_links): two names joined,
+# a name matched to a record with each change's place in its text, or a match undone. Revisions, by name.
+law_link_revision = Table(
+    "law_link_revision",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("key", String(400), nullable=False),  # law_links.key_of: jurisdiction and name
+    Column("revision", Integer, nullable=False),
+    Column("action", String(20), nullable=False),  # join | separate | match | undo
+    Column("status", String(20), nullable=False),  # proposed | reviewed | rejected
+    Column("target", String(400)),  # join: the other name's key; match: the law's work
+    Column("act_id", String(140)),  # match: the document whose text the changes were placed in
+    Column("sections", JSON),  # match: {event_id: its place, with the digest of the change placed}
+    Column("comment", Text, nullable=False, default=""),
+    Column("author", String(320), nullable=False),
+    Column("created_at", Moment(), nullable=False),
+    UniqueConstraint("key", "revision"),
+)
+
 # "In this text?" for one event and one document, the edition the reviewer had open (S1 Q04.2;
 # workbench.inclusion). Kept beside the event, so a reviewed event is never edited to answer for a later
 # edition. Each save is a revision; the latest one per (event, document) is the only one that counts. It
@@ -1012,6 +1031,7 @@ PUBLISHER_READS = (
     "work_status_revision",  # the checked legal status, published apart from the approval (Phase 2A)
     "legal_event_revision",  # reviewed legal events and changes, published every run (Phase 2B)
     "inclusion_decision",  # "in this text?" per edition, published with the changes (S1 Q04.2)
+    "law_link_revision",  # laws named by a change and matched to a record: published with the changes
     # The series register and each record's appearances, published every run (M11b-02).
     "series_revision",
     "series_name",
@@ -2452,6 +2472,44 @@ class Store:
         query = select(t).where(t.c.event_id.in_(ids)).order_by(t.c.id)
         with self.engine.connect() as db:
             return [{**row._mapping, "created_at": _aware(row.created_at)} for row in db.execute(query)]
+
+    def legal_events_concerning(self, work: str, event_ids=()) -> list[dict]:
+        """``legal_events_touching``, with the changes to words this work put into another law, and the
+        given events (those a match places in it)."""
+        t = legal_event_revision
+        put_in = t.c.event[("change", "put_in_by", "work")].as_string() == work
+        ids = select(t.c.event_id).where(
+            (t.c.work == work) | (t.c.affected_work == work) | put_in | t.c.event_id.in_(list(event_ids))
+        )
+        query = select(t).where(t.c.event_id.in_(ids.distinct())).order_by(t.c.id)
+        with self.engine.connect() as db:
+            return [{**row._mapping, "created_at": _aware(row.created_at)} for row in db.execute(query)]
+
+    def law_link_revisions(self) -> list[dict]:
+        """Every decision about a law named and not held, oldest first."""
+        t = law_link_revision
+        with self.engine.connect() as db:
+            rows = db.execute(select(t).order_by(t.c.id)).all()
+        return [{**row._mapping, "created_at": _aware(row.created_at)} for row in rows]
+
+    def save_law_link(self, key: str, expected: int, author: str, **values) -> int:
+        t = law_link_revision
+        with self.engine.begin() as db:
+            held = db.scalar(select(func.max(t.c.revision)).where(t.c.key == key)) or 0
+            if held != expected:
+                raise Conflict("Someone else decided about this law since you opened it: load it again")
+            try:
+                db.execute(
+                    insert(t).values(
+                        key=key, revision=expected + 1, author=author, created_at=now(), **values
+                    )
+                )
+            except IntegrityError as error:
+                raise Conflict(str(error)) from error
+            self._audit(db, author, "law_link_saved", values.get("act_id"), None,
+                        {"key": key, "revision": expected + 1, "action": values["action"],
+                         "status": values["status"], "target": values.get("target")})  # fmt: skip
+        return expected + 1
 
     def save_legal_event(
         self, event_id: str, expected: int, author: str, inclusion: dict | None = None, **values

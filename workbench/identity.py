@@ -477,7 +477,8 @@ def affected(store, library, record: dict) -> dict:
                     near = cast(table.c[json_column], String).contains(i, autoescape=True)
                     for row in db.execute(select(table.c[key], table.c[json_column]).where(near)):
                         value = json.loads(row[1]) if isinstance(row[1], str) else row[1]
-                        if any((value or {}).get(name) in ids for name in names):
+                        put_in = ((value or {}).get("change") or {}).get("put_in_by") or {}
+                        if any((value or {}).get(name) in ids for name in names) or put_in.get("work") in ids:
                             found.add(row[0])
         return len(found)
 

@@ -29,6 +29,8 @@ LEGAL_FIELDS = (
     "conditions", "supersedes",
 )  # fmt: skip
 LEGAL_CHANGE_FIELDS = ("effect", "inserted", "insert_after")
+# Only where a change has them, so an answer given before they existed still holds (2027-01-01).
+LATER_CHANGE_FIELDS = ("affected_key", "affected_provision")
 
 
 def legal_digest(event: dict) -> str:
@@ -36,7 +38,8 @@ def legal_digest(event: dict) -> str:
     change = event.get("change") or {}
     core = {
         **{k: event.get(k) for k in LEGAL_FIELDS},
-        "change": {k: change.get(k) for k in LEGAL_CHANGE_FIELDS},
+        "change": {k: change.get(k) for k in LEGAL_CHANGE_FIELDS}
+        | {k: change[k] for k in LATER_CHANGE_FIELDS if change.get(k)},
     }
     core = json.loads(json.dumps(core, sort_keys=True, default=str))
     return hashlib.sha256(json.dumps(core, sort_keys=True, separators=(",", ":")).encode()).hexdigest()

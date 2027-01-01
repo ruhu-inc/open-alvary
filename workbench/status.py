@@ -118,11 +118,19 @@ def shown(row: dict) -> dict:
 
 
 def install(app: FastAPI, store, library, review, leads=None) -> None:
+    from workbench import repeals  # it reads this module's CEASED
+
     def document(act_id: str) -> dict:
         try:
             return library.act(act_id)
         except KeyError as error:
             raise HTTPException(404, "No such document") from error
+
+    def recorded(act: dict, work: str) -> tuple[list[dict], dict]:
+        changes = repeals.of_work(store, work)
+        return changes, repeals.standing(
+            changes, work, lambda: repeals.provisions_of(repeals.text_for(store, library, act))
+        )
 
     @app.get("/api/documents/{act_id}/status")
     def legal_status(request: Request, act_id: str):
@@ -131,16 +139,26 @@ def install(app: FastAPI, store, library, review, leads=None) -> None:
         work = review.details_key(act)
         history = store.status_revisions(work)
         copy = details_values(store.latest_details(work))
+        checked = next((r for r in history if r["status"] == "checked"), None)
+        changes, found = recorded(act, work)
         return {
             "work": work,
             "choices": [{"value": v, "label": record_view.label_of(v)} for v in R.LEGAL_STATUS],
             "ceased": sorted(CEASED),
             "note_limit": NOTE_LIMIT,
             "latest": shown(history[0]) if history else None,
-            "checked": next((shown(r) for r in history if r["status"] == "checked"), None),
+            "checked": shown(checked) if checked else None,
             "history": [shown(r) for r in history],
             "details_copy": {k: copy.get(k) for k in STATUS_KEYS},
             "names": store.names({r["author"] for r in history}),
+            # What the changes recorded on the law mean for its status (workbench.repeals).
+            "changes": {
+                "current": len(changes),
+                "repealed": found["repealed"],
+                "sections": found["sections"],
+                "all_repealed": found["all"],
+                "unsettled": repeals.unsettled(checked, found),
+            },
             # What the text and the collection suggest: the status, and the later laws that changed it.
             "leads": leads(act_id) if leads else {"status": None, "relations": None},
         }
@@ -166,6 +184,19 @@ def install(app: FastAPI, store, library, review, leads=None) -> None:
             # "Not yet checked" with no note says nothing for another account to check.
             raise HTTPException(
                 422, "Choose the status, or say in the note what was searched and why it is not known"
+            )
+        if (
+            state != "rejected"
+            and values["no_changes_found_as_of"]
+            and not body.get(
+                "further_changes"
+            )  # the form asks "No further changes found" where there are some
+            and repeals.of_work(store, work)
+        ):
+            raise HTTPException(
+                422,
+                "A later law's change is recorded here, so “No later law changes it” cannot be said. Load the "
+                "page again: it asks for “No further changes found” instead",
             )
         if state == "rejected":
             if not head or head["status"] != "proposed":
