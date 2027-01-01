@@ -2786,7 +2786,7 @@ function publicationsSummary(actId) {
   return box;
 }
 
-function statusPanel(actId, lead, canEdit, hasChanges = false) {
+function statusPanel(actId, lead, canEdit) {
   const id = encodeURIComponent(actId);
   const box = el("div", { class: "detail-row stacked status-panel", "data-key": "status.legal" }, el("p", { class: "muted", text: "Loading the status…" }));
   const draw = async () => {
@@ -2798,6 +2798,8 @@ function statusPanel(actId, lead, canEdit, hasChanges = false) {
     const later = ((data.leads || {}).relations || {}).value || [];
     const label = (v) => (data.choices.find((c) => c.value === v) || { label: v || "—" }).label;
     const latest = data.latest, checked = data.checked;
+    // Later laws' changes recorded here, those to words this Act put into another law included.
+    const recorded = data.changes || {}, hasChanges = Boolean(recorded.current);
     const start = latest && latest.status !== "rejected" ? latest : checked || { legal_status: data.details_copy["status.legal"] || "unknown", as_of: data.details_copy["status.as_of"], note: data.details_copy["status.note"] };
     const legal = el("select", { disabled: !canEdit }, data.choices.map((c) => el("option", { value: c.value, text: c.label })));
     legal.value = start.legal_status || "unknown";
@@ -2814,7 +2816,7 @@ function statusPanel(actId, lead, canEdit, hasChanges = false) {
     const unchanged = () => latest && ["legal_status", "as_of", "note", "evidence_url", "no_changes_found_as_of"].every((k) => (latest[k] || null) === (form()[k] || null));
     const send = async (state) => {
       if (state === "proposed" && legal.value === "unknown" && !note.value.trim()) return toast("Choose the status, or say in the note what was searched and why it is not known");
-      const body = { ...form(), status: state, expected_revision: latest ? latest.revision : 0 };
+      const body = { ...form(), status: state, expected_revision: latest ? latest.revision : 0, further_changes: hasChanges };
       const saved = await api(`/api/documents/${id}/status`, { method: "POST", body });
       if (!saved.ok) return toast(message(saved));
       toast(state === "checked" ? "Status checked, in your name" : state === "rejected" ? "Proposal rejected" : "Status proposed: another account checks it");
@@ -2830,6 +2832,8 @@ function statusPanel(actId, lead, canEdit, hasChanges = false) {
       ? `${label(checked.legal_status)}${checked.as_of ? `, checked on ${checked.as_of}` : ""} (by ${checked.author === "moved-from-details" ? "the move from Details" : operatorName(checked.author)})`
       : "no checked status yet."));
     if (latest && latest.status === "proposed") lines.push(el("p", { class: "warn" }, `Proposed by ${operatorName(latest.author)}, ${ago(latest.created_at)}: ${label(latest.legal_status)}. ${mine ? "Another account checks it." : "Check it against its sources, then confirm it unchanged."}`));
+    if (recorded.unsettled) lines.push(el("p", { class: "warn", role: "status", text: `Every section of this law is recorded as repealed since this status was checked. Readers see “Not yet checked” until a person checks it again.` }));
+    else if (recorded.repealed) lines.push(el("p", { class: "hint", text: `${recorded.repealed} of its ${recorded.sections} sections ${recorded.repealed === 1 ? "is" : "are"} recorded as repealed: consider “Partly in force”.` }));
     if (lead && lead.evidence) lines.push(el("div", { class: "hint" }, el("span", { text: "Read by machine: " }), el("span", { class: "evidence", text: `“${lead.evidence}”` })));
     // Later laws the text and the collection name: leads to check, recorded below as changes, never filled in.
     if (later.length) lines.push(el("div", { class: "hint" }, el("span", { text: "Later laws named by machine: " }),
@@ -3223,6 +3227,7 @@ async function queueView() {
     // From dated.js. The queue still loads if that script did not.
     typeof datedDueNotice === "function" ? datedDueNotice() : null,
     typeof lapsedNotice === "function" ? lapsedNotice() : null,
+    typeof waitingNotice === "function" ? waitingNotice() : null,
     el("div", { class: "card" },
       el("div", { class: "doc-tools" }, el("h3", { text: "Work queue" }), kind),
       notice,
@@ -3387,12 +3392,13 @@ async function eventsView(actId) {
   const unsaved = new Set(); // the cards with edits not yet saved
   const card = (item) => {
     const e = item ? item.event : { type: "commenced", affected_work: data.work, scope: "whole", locators: [], precision: "day", evidence: { url: data.source_url } };
+    const ch0 = e.change || {};
     let locators = [...(e.locators || [])];
     let node = null;
     const touched = () => { unsaved.add(node); app.dirty = true; };
     const type = el("select", { on: { change: touched } }, data.types.map((t) => el("option", { value: t, text: spaced(t) })));
     type.value = e.type;
-    const affected = el("input", { type: "text", value: e.affected_work || "", placeholder: "the affected law's record id", on: { input: () => { touched(); drawScope(); } } });
+    const affected = el("input", { type: "text", value: e.affected_work || "", placeholder: ch0.affected_citation ? "not in the workbench" : "the affected law's record id", on: { input: () => { touched(); drawScope(); } } });
     const scope = el("select", { on: { change: () => { touched(); drawScope(); } } }, el("option", { value: "whole", text: "the whole law" }), el("option", { value: "explicit_nodes", text: "chosen provisions" }));
     scope.value = e.scope;
     const scopeBox = el("div");
@@ -3427,7 +3433,10 @@ async function eventsView(actId) {
     drawAnchor();
     const supersedes = el("input", { type: "text", value: e.supersedes || "", placeholder: "evt_… (optional)", on: { input: touched } });
     // What the change does to the law's words (legal-status plan, Phase 1): kept in the workbench for now.
-    const ch = e.change || {};
+    const ch = ch0;
+    // A law the workbench does not hold: its name and the section, as cited (owner, 2027-01-01).
+    const affectedName = el("input", { type: "text", value: ch.affected_citation || "", placeholder: "when the workbench does not hold it", on: { input: touched } });
+    const affectedPlace = el("input", { type: "text", value: ch.affected_provision || "", placeholder: "s. 38, when its text has no such section", on: { input: touched } });
     const effect = el("select", { on: { change: () => { touched(); if (effect.value) type.value = effect.value === "repealed" ? "repealed" : "amended"; drawInserted(); } } },
       el("option", { value: "", text: "— not a change to its words" }), (data.effects || []).map((x) => el("option", { value: x, text: spaced(x) })));
     effect.value = ch.effect || "";
@@ -3442,7 +3451,7 @@ async function eventsView(actId) {
     drawInserted();
     // "In this text?" is answered for the text shown here, and only when this is the changed law: the
     // server keeps the answer for this document (another edition with the same words keeps its own).
-    const ownText = () => (affected.value.trim() || data.work) === data.work;
+    const ownText = () => (affected.value.trim() || (affectedName.value.trim() ? "" : data.work)) === data.work;
     const inText = el("select", { on: { change: touched } }, (data.in_this_text || []).map((x) => el("option", { value: x, text: IN_TEXT_LABEL[x] || x })));
     inText.value = (ch.in_texts || {})[data.text_sha256] || "unknown";
     // A hint, never an answer: a copy from another version, an answer the event or the words moved past,
@@ -3458,7 +3467,8 @@ async function eventsView(actId) {
       const names = insertedNames.value.split(",").map((x) => x.trim()).filter(Boolean);
       const given = { effect: optional(effect.value), asserting_citation: optional(citation.value.trim()), asserting_provision: optional(section.value.trim()),
         inserted: effect.value === "inserted" ? names : [], insert_after: effect.value === "inserted" ? optional(after.value) : null,
-        note: optional(changeNote.value.trim()), amending_words: optional(newWords.value.trim()) };
+        note: optional(changeNote.value.trim()), amending_words: optional(newWords.value.trim()),
+        affected_citation: optional(affectedName.value.trim()), affected_provision: optional(affectedPlace.value.trim()), put_in_by: ch.put_in_by || null };
       if (ownText()) given.in_this_text = inText.value;
       const any = given.effect || given.asserting_citation || given.asserting_provision || given.note || given.amending_words || (given.in_this_text && given.in_this_text !== "unknown") || Object.keys(ch.in_texts || {}).length;
       return any ? given : null;
@@ -3514,6 +3524,8 @@ async function eventsView(actId) {
         field("Its section", section),
         ownText() ? field("In this text?", inText, `does the text shown here include this change${hint}`) : null),
       insertedBox,
+      el("div", { class: "editor-grid" }, field("Affected law, as cited", affectedName), field("Section changed, as cited", affectedPlace)),
+      ch.put_in_by ? el("p", { class: "muted small", text: `The words changed were put in by ${ch.put_in_by.provision || ch.put_in_by.locator} of ${ch.put_in_by.work === data.work ? "this Act" : ch.put_in_by.work}.` }) : null,
       field("Amending words", newWords, "published under this law and read by Ask: exactly as the official text prints them"),
       field("Note on the change", changeNote),
       comment,
@@ -3656,7 +3668,6 @@ async function lawChangesView(actId) {
   filter.addEventListener("input", draw);
   stateFilter.addEventListener("change", draw);
   draw();
-  const hasChanges = changes.some((e) => e.status === "reviewed");
   main(el("div", { class: "details-layout" },
     el("div", {},
       el("div", { class: "card" },
@@ -3675,183 +3686,16 @@ async function lawChangesView(actId) {
               : kind === "compilation"
                 ? "A compilation is not published as one text: the laws it binds together have their own status, on their own records."
                 : "A press release is evidence, not law: its status is not researched. Cite it on the status of the law it announces." })
-            : statusPanel(actId, null, canPropose, hasChanges)),
+            : statusPanel(actId, null, canPropose)),
       noStatus ? null : el("div", { class: "card" },
         el("h3", { text: "Changes to this law" }),
         el("p", { class: "muted", text: "Every change later laws make to this one: which provisions, what kind of change, by which law and section, from when, and whether the text shown already includes it. Enter the changes one amending law makes together below. Agents propose; an approver reviews each, here or on the Legal events page, where changes are edited. Reviewed changes are published every night: readers and AI assistants are told of each one beside the words it changes." }),
         el("p", { class: "toolbar-line" }, filter, " ", stateFilter, " ", el("a", { class: "link-button", href: `#/doc/${id}/events`, text: "Legal events" }))),
       noStatus ? null : el("div", { class: "card" }, table),
-      canPropose && !noStatus ? batchForm(data, id, () => { if (location.hash === address) lawChangesView(actId); }) : null),
+      noStatus ? null : laterChangesCard(data, rowActions),
+      noStatus ? null : waitingCard(actId, () => { if (location.hash === address) lawChangesView(actId); }),
+      canPropose && !noStatus ? batchForm(data, id, act.title, () => { if (location.hash === address) lawChangesView(actId); }) : null),
     original.panel));
-}
-
-// Pasted change rows, one per line, columns split by tabs (from a spreadsheet) or by " | ": change,
-// provisions of this law, its section, its locator, the words that say so, note, amending words. An inserted provision's column
-// reads "s. 41A after sec_41". A first line naming the columns is skipped. Nothing is added unless
-// every line reads: the errors name each line that doesn't.
-function readPastedRows(text, effects, locators) {
-  const known = new Set(locators);
-  const effectOf = (cell) => {
-    const wanted = cell.trim().toLowerCase().replace(/\s+/g, "_");
-    return effects.find((x) => x === wanted) || null;
-  };
-  const rows = [], errors = [];
-  text.split(/\r?\n/).forEach((raw, index) => {
-    if (!raw.trim()) return;
-    const cells = (raw.includes("\t") ? raw.split("\t") : raw.split(" | ")).map((c) => c.trim());
-    if (index === 0 && cells[0].toLowerCase() === "change") return;
-    const line = `Line ${index + 1}`;
-    const effect = effectOf(cells[0] || "");
-    if (!effect) return errors.push(`${line}: "${cells[0]}" is not a change (${effects.map(spaced).join(", ")})`);
-    const [, place = "", section = "", sectionAt = "", quote = "", note = "", words = ""] = cells;
-    if (!place) return errors.push(`${line}: no provision of this law`);
-    if (cells.length > 7) return errors.push(`${line}: ${cells.length} columns, at most 7`);
-    const row = { effect, section, sectionAt, quote, note, words };
-    if (effect === "inserted") {
-      const split = place.match(/^(.*?)\s+after\s+(\S+)$/i);
-      if (!split) return errors.push(`${line}: an inserted provision reads "s. 41A after sec_41"`);
-      if (!known.has(split[2])) return errors.push(`${line}: "${split[2]}" is not a provision of this law`);
-      row.names = split[1];
-      row.after = split[2];
-    } else {
-      const unknown = place.toLowerCase() === "whole" ? [] : place.split(",").map((x) => x.trim()).filter((x) => x && !known.has(x));
-      if (unknown.length) return errors.push(`${line}: ${unknown.map((x) => `"${x}"`).join(", ")} not a provision of this law`);
-      row.where = place;
-    }
-    rows.push(row);
-  });
-  return { rows, errors };
-}
-
-// The changes one amending law makes, entered together: the law, date, evidence and "in this text?" once,
-// then a row per change. Every row is checked by the server before any is saved.
-function batchForm(data, id, done) {
-  const lawId = el("input", { type: "text", placeholder: "record id, if the workbench holds it (ng-finance-act-2024)" });
-  const citation = el("input", { type: "text", placeholder: "Finance Act, 2024" });
-  const from = el("input", { type: "date" });
-  const precision = el("select", {}, data.precisions.map((p) => el("option", { value: p, text: p })));
-  precision.value = "day";
-  const conditions = el("textarea", { rows: 1, placeholder: "A condition, when no date is known (optional)" });
-  const url = el("input", { type: "url", placeholder: "https://… the amending law's text" });
-  const inText = el("select", {}, data.in_this_text.map((x) => el("option", { value: x, text: IN_TEXT_LABEL[x] || x })));
-  inText.value = "no";
-  // The same answer for the law's other language versions (pilot, 2026-12-09): off unless asked for, since
-  // one version may show a change another does not. Each answer is still kept against its own text.
-  const others = data.other_versions || [];
-  const allVersions = el("input", { type: "checkbox" });
-  const allVersionsBox = others.length ? el("label", { class: "muted small" }, allVersions,
-    ` Give this answer for the other language version${others.length === 1 ? "" : "s"} too (${others.join(", ")})`) : null;
-  // The amending law's own sections, when the workbench holds it: each row may name the one that makes
-  // its change, so assistants can be sent to the new words (legal-status plan, Phase 2B).
-  const amendingList = el("datalist", { id: "amending-provisions" });
-  let amendingFor = "";
-  lawId.addEventListener("change", async () => {
-    const wanted = lawId.value.trim();
-    if (wanted === amendingFor) return;
-    amendingFor = wanted;
-    amendingList.replaceChildren();
-    if (!wanted) return;
-    // A work's id names no document of its own when it has several language versions
-    // (rw-law-001-2024 → rw-law-001-2024-en): one of its documents, in this text's language if it has one;
-    // else the id is a document's own.
-    const listing = await api(`/api/documents?q=${encodeURIComponent(wanted)}&limit=20`);
-    const docs = listing.ok ? listing.data.documents.filter((d) => d.id === wanted || d.id.startsWith(`${wanted}-`)) : [];
-    const here = (data.text_language || "").toLowerCase();
-    const pick = docs.find((d) => d.id === wanted) || docs.find((d) => (d.language || "") === here) || docs[0];
-    if (!pick) return;
-    const found = await api(`/api/documents/${encodeURIComponent(pick.id)}/events`);
-    if (!found.ok || lawId.value.trim() !== wanted) return;
-    amendingList.replaceChildren(...found.data.provisions.map((p) => el("option", { value: p.locator, text: [p.label, p.heading].filter(Boolean).join(" ") })));
-  });
-  const rowsBox = el("div", { class: "batch-rows" });
-  const rows = [];
-  const addRow = (given = {}) => {
-    const effect = el("select", {}, data.effects.map((x) => el("option", { value: x, text: spaced(x) })));
-    const where = el("input", { type: "text", placeholder: "sec_5, sec_6__subsec_2, or: whole", list: "changes-provisions" });
-    const names = el("input", { type: "text", placeholder: "s. 41A" });
-    const after = provisionSelect(data.provisions, "");
-    const section = el("input", { type: "text", placeholder: "s. 3" });
-    const sectionAt = el("input", { type: "text", placeholder: "its locator (sec_3), if held", list: "amending-provisions" });
-    const quote = el("input", { type: "text", placeholder: "the words that say so (optional, not published)" });
-    const note = el("input", { type: "text", placeholder: "note (optional)" });
-    const words = el("textarea", { rows: 5, class: "batch-words", placeholder: "Amending words, copied exactly (published under this law)" });
-    const target = el("div", { class: "batch-target" });
-    if (given.effect) effect.value = given.effect;
-    for (const [box, name] of [[effect, "Change"], [where, "Provisions changed"], [names, "Provisions inserted"], [after, "Inserted after"],
-      [section, "The amending law's section"], [sectionAt, "That section's locator"], [quote, "The words that say so"], [note, "Note"], [words, "Amending words"]]) box.setAttribute("aria-label", name);
-    for (const [box, value] of [[where, given.where], [names, given.names], [after, given.after], [section, given.section], [sectionAt, given.sectionAt], [quote, given.quote], [note, given.note], [words, given.words]]) {
-      if (value) box.value = value;
-    }
-    const drawTarget = () => target.replaceChildren(...(effect.value === "inserted" ? [names, el("span", { class: "muted small", text: "after" }), after] : [where]));
-    effect.addEventListener("change", drawTarget);
-    drawTarget();
-    const row = { effect, where, names, after, section, sectionAt, quote, note, words };
-    const line = el("div", { class: "batch-row" }, effect, target, el("div", { class: "batch-target" }, section, sectionAt), quote, note,
-      el("button", { class: "small", text: "Remove", on: { click: () => { rows.splice(rows.indexOf(row), 1); line.remove(); count(); } } }), words);
-    rows.push(row);
-    rowsBox.append(line);
-    count();
-  };
-  const send = el("button", { class: "primary" });
-  const count = () => { send.textContent = `Propose ${rows.length} change${rows.length === 1 ? "" : "s"}`; };
-  send.addEventListener("click", async () => {
-    if (!citation.value.trim() && !lawId.value.trim()) return toast("Name the amending law");
-    if (!url.value.trim()) return toast("Give the address of the amending law's text: each change is checked against it");
-    const body = {
-      amending: { work: optional(lawId.value.trim()), citation: optional(citation.value.trim()) },
-      date_from: optional(from.value), precision: from.value ? precision.value : "unknown", conditions: optional(conditions.value.trim()),
-      evidence: { url: optional(url.value.trim()) }, in_this_text: inText.value,
-      in_this_text_all_versions: allVersions.checked,
-      rows: rows.map((r) => ({
-        effect: r.effect.value,
-        whole: r.effect.value !== "inserted" && r.where.value.trim().toLowerCase() === "whole",
-        provisions: r.effect.value === "inserted" || r.where.value.trim().toLowerCase() === "whole" ? [] : r.where.value.split(",").map((x) => x.trim()).filter(Boolean),
-        inserted: r.effect.value === "inserted" ? r.names.value.split(",").map((x) => x.trim()).filter(Boolean) : [],
-        insert_after: r.effect.value === "inserted" ? optional(r.after.value) : null,
-        asserting_provision: optional(r.section.value.trim()), evidence_locator: optional(r.sectionAt.value.trim()),
-        quote: optional(r.quote.value.trim()), note: optional(r.note.value.trim()), amending_words: optional(r.words.value.trim()),
-      })),
-    };
-    const result = await api(`/api/documents/${id}/changes/batch`, { method: "POST", body });
-    if (!result.ok) return toast(message(result));
-    toast(`${result.data.added.length} change${result.data.added.length === 1 ? "" : "s"} proposed`);
-    done();
-  });
-  addRow();
-  // Many rows at once: pasted, read, and added as ordinary rows to check on screen before proposing.
-  const pasted = el("textarea", { rows: 4, placeholder: "words amended\tsec_5__subsec_2\ts. 3\tsec_3\t\"bank\" for \"institution\"\nrepealed\tsec_9\ts. 4\ninserted\ts. 41A after sec_41\ts. 6" });
-  const paste = el("details", { class: "batch-paste" },
-    el("summary", { text: "Paste rows" }),
-    el("p", { class: "muted small", text: "One change per line; columns separated by tabs (from a spreadsheet) or \" | \": change, provisions of this law, its section, its locator, the words that say so, note, amending words. An inserted provision: \"s. 41A after sec_41\". The rows are added below: check each one there before proposing." }),
-    pasted,
-    el("p", { class: "editor-actions" }, el("button", { text: "Add these rows", on: { click: () => {
-      const { rows: read, errors } = readPastedRows(pasted.value, data.effects, data.provisions.map((p) => p.locator));
-      if (errors.length) return toast(errors.slice(0, 3).join("; ") + (errors.length > 3 ? `; and ${errors.length - 3} more` : ""));
-      if (!read.length) return toast("Nothing to add");
-      const blank = rows.length === 1 && !["where", "names", "section", "sectionAt", "quote", "note", "words"].some((k) => rows[0][k].value.trim());
-      if (blank) { rows.length = 0; rowsBox.replaceChildren(); }
-      read.forEach((r) => addRow(r));
-      pasted.value = "";
-      toast(`${read.length} row${read.length === 1 ? "" : "s"} added: check them before proposing`);
-    } } })));
-  return el("div", { class: "card" },
-    el("h3", { text: "Add the changes one amending law makes" }),
-    el("datalist", { id: "changes-provisions" }, data.provisions.map((p) => el("option", { value: p.locator, text: [p.label, p.heading].filter(Boolean).join(" ") }))),
-    amendingList,
-    el("div", { class: "editor-grid" },
-      field("Amending law, as cited", citation), field("Its record id (optional)", lawId),
-      field("In force from", from), field("Precision of the date", precision)),
-    field("Condition", conditions),
-    el("div", { class: "editor-grid" }, field("Address of the amending law's text (needed)", url), field("In this text?", inText, "does the text shown include these changes")),
-    allVersionsBox,
-    el("div", { class: "batch-box" }, el("div", { class: "batch-row batch-head" }, ["Change", "Provisions of this law", "Its section", "Words that say so", "Note", ""].map((h) => el("span", { class: "editor-label", text: h })))),
-    // A change is what the later law does to this law's words; there is no "superseded" change (owner
-    // pilot, 2026-12-09): whatever ends the whole law is one "repealed" row on "whole", and the status
-    // panel above says whether the law is Repealed or Superseded.
-    el("p", { class: "muted small", text: "A later law that ends this whole law (repeals it, replaces it, or says it ceases to have effect): one row, “repealed” on “whole”. Whether the law is Repealed or Superseded is said in “Is it in force?” above." }),
-    rowsBox,
-    paste,
-    el("p", { class: "editor-actions" }, el("button", { text: "+ Another change", on: { click: () => addRow() } }), " ", send));
 }
 
 async function instructionsView(actId) {
@@ -6011,7 +5855,7 @@ async function route() {
   const { parts } = parseHash(location.hash);
   if (!location.hash.includes("/page/") || !document.querySelector(".review")) main(el("div", { class: "loading" }, el("span", { class: "spinner" }), "Loading…"));
   for (const link of document.querySelectorAll("#who .nav-link")) {
-    const section = ["access", "operators", "agents", "reports", "traffic", "queue", "publishing", "series", "identity"].includes(parts[0]) ? `#/${parts[0]}` : parts[0] === "lapsed" ? "#/queue" : "#/";
+    const section = ["access", "operators", "agents", "reports", "traffic", "queue", "publishing", "series", "identity"].includes(parts[0]) ? `#/${parts[0]}` : ["lapsed", "waiting"].includes(parts[0]) ? "#/queue" : "#/";
     link.classList.toggle("on", link.hash === section);
   }
   try {
@@ -6026,6 +5870,7 @@ async function route() {
     if (parts[0] === "doc" && parts[2] === "publications") return await publicationsView(parts[1]);
     if (parts[0] === "series") return await seriesView(parts.slice(1));
     if (parts[0] === "lapsed") return await lapsedView();
+    if (parts[0] === "waiting") return await waitingView();
     if (parts[0] === "identity") return await identityView(parts.slice(1));
     if (parts[0] === "doc" && parts[2] === "findings") return await findingsView(parts[1]);
     if (parts[0] === "doc" && parts[2] === "dated") return await datedView(parts[1]);

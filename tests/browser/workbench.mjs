@@ -26,6 +26,7 @@ const CHECKS = [
   ["quality-phone", "tests/dated_workbench_ui_server"],
   ["quality-answers", "tests/dated_workbench_ui_server"],
   ["quality-amending-words", "tests/dated_workbench_ui_server"],
+  ["quality-amendment-chains", "tests/chains_ui_server"],
   ["quality-case-law", "tests/findings_ui_server"],
   ["quality-dated", "tests/dated_ui_server", true],
   ["quality-divided", "tests/divided_ui_server", true],
