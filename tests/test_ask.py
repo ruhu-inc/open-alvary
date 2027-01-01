@@ -971,3 +971,25 @@ def test_a_cross_reference_can_never_replace_an_existing_selection(monkeypatch):
     with ThreadPoolExecutor(4) as pool:
         events = list(research.research(library, Model(), Spend(), "What is the fee?", [], "ng", pool))
     assert events[-1] == ("found", selected)
+
+
+def test_one_change_met_from_two_laws_is_told_once_and_never_as_a_change_to_the_earlier_act():
+    from api.ask.answer import shown
+    from api.ask.changes import Change
+
+    def passage(source, title, change):
+        return Passage(f"v-{source}", source, title, "sec_1", f"{title}, s. 1", "", "The words.", "",
+                       "in_force").but(changes=(change,))  # fmt: skip
+
+    same = {"effect": "Replaced", "by_title": "Levies (Amendment) Act, 2024", "by_source": None, "by_provision": "s. 7",
+            "words": "", "found": "reviewed", "event": "evt_1"}  # fmt: skip
+    away = passage("act-2019", "Act, 2019", Change(**same, of="s. 38 of Levies Act, Cap. 12"))
+    own = passage("main", "Levies Act", Change(**same))
+    alone = shown([away], {})
+    assert (
+        "LATER CHANGE TO ANOTHER LAW: s. 38 of Levies Act, Cap. 12, in words this section had put there."
+        in alone
+    )
+    assert "The words below are this law's own, and did not change." in alone
+    both = shown([own, away], {})
+    assert both.count("Replaced by s. 7") == 1 and "the same change as at [1]; tell it once." in both

@@ -25,8 +25,9 @@ included in the edition are separate questions.
 """
 
 import calendar
+import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 
 from sqlalchemy import func, select, text
@@ -70,9 +71,19 @@ class Change:
     date_to: date | None = None
     reviewed_at: datetime | None = None
     amending_words: str | None = None
+    # The law changed: its record (none where it is not public), its name as cited where it has none, and
+    # the section as cited where no text here has it (amendment chains, 2027-01-01).
+    affected_work: str | None = None
+    affected_citation: str | None = None
+    affected_provision: str | None = None
+    # The earlier Act, its part and that part as cited, which put the changed words into the law.
+    put_in_by_work: str | None = None
+    put_in_by_locator: str | None = None
+    put_in_by_provision: str | None = None
+    near: str | None = None  # for a section put in later: the part the text has that it follows
 
 
-def _holds(outer: str, inner: str) -> bool:
+def holds(outer: str, inner: str) -> bool:
     return inner == outer or inner.startswith(outer + "__")
 
 
@@ -84,7 +95,17 @@ def reaches(change: Change, locator: str, inner: Iterable[str] = (), outer: Iter
         return True
     inner, outer = set(inner), set(outer)
     targets = [change.insert_after] if change.effect == "inserted" else list(change.locators)
-    return any(t and (_holds(t, locator) or _holds(locator, t) or t in outer or t in inner) for t in targets)
+    targets.append(change.near)
+    return any(t and (holds(t, locator) or holds(locator, t) or t in outer or t in inner) for t in targets)
+
+
+def affected(change: Change, label: Callable[[str], str]) -> str:
+    """The part changed as cited, or "whole"; for an insertion the part it follows, or is put into."""
+    if change.effect == "inserted":
+        return label(change.insert_after) if change.insert_after else change.affected_provision or ""
+    if change.scope == "whole":
+        return "whole"
+    return change.affected_provision or ", ".join(label(x) for x in change.locators)
 
 
 def _period_end(change: Change) -> date:
@@ -116,11 +137,10 @@ def statement(change: Change, label: Callable[[str], str], when: str, included: 
     if not change.amending_citation:
         by = f"a later law ({change.amending_provision})" if change.amending_provision else "a later law"
     if change.effect == "inserted":
-        what = (
-            f"{', '.join(change.inserted) or 'A provision'} was inserted after {label(change.insert_after)}"
-        )
+        where = "after" if change.insert_after else "in"
+        what = f"{', '.join(change.inserted) or 'A provision'} was inserted {where} {affected(change, label)}"
     else:
-        parts = ", ".join(label(x) for x in change.locators) if change.scope != "whole" else "The law"
+        parts = affected(change, label) if change.scope != "whole" else "The law"
         what = f"{parts} {VERBS.get(change.effect, 'was changed')}"
     if when == "prospective":
         dated = f"from {_day(change.date_from)}, after the date asked"
@@ -165,8 +185,7 @@ def unapplied(
             {
                 "event_id": change.event_id,
                 "effect": change.effect,
-                "affected": label(change.insert_after) if change.effect == "inserted"
-                else ", ".join(label(x) for x in change.locators) if change.scope != "whole" else "whole",
+                "affected": affected(change, label),
                 "affected_locators": list(change.locators),
                 **({"inserted": list(change.inserted), "insert_after": change.insert_after}
                    if change.effect == "inserted" else {}),
@@ -200,7 +219,7 @@ def summary(
         return None
     ids = list(version_ids)
     parts = list(dict.fromkeys(
-        label(c.insert_after) if c.effect == "inserted" else ("whole" if c.scope == "whole" else label(x))
+        label(x) if x and c.effect != "inserted" and c.scope != "whole" else affected(c, label)
         for c in live for x in (c.locators or ("",)))
     )  # fmt: skip
     missing = sum(1 for c in live if not any((c.in_texts or {}).get(v) == "yes" for v in ids))
@@ -250,6 +269,17 @@ def bounded(changes: list[Change], version_id: str, today: date, listed: Iterabl
     }
 
 
+def _near(change: Change, among: list[Change]) -> str | None:
+    """Where a section that no text here has would stand: after the part its recorded insertion follows."""
+    bare = lambda s: re.sub(r"\s+", "", s).lower()  # noqa: E731
+    name = bare(change.affected_provision)
+    for other in among:
+        if other.effect == "inserted" and other.insert_after:
+            if any(name == bare(n) or name.startswith(bare(n) + "(") for n in other.inserted):
+                return other.insert_after
+    return None
+
+
 # --- reading the rows ----------------------------------------------------------------------------------
 
 
@@ -266,6 +296,7 @@ class Changes:
             if conn.scalar(text("SELECT to_regclass(:t)"), {"t": table}) is not None:
                 self.table = table
         self._of: dict[str, list[Change]] = {}
+        self._put_in: dict[str, list[Change]] = {}
 
     def _not_public(self, works: set[str]) -> set[str]:
         """Which of these records the public may not see now. A change row names its amending law by
@@ -285,47 +316,65 @@ class Changes:
         return hidden
 
     def of(self, work_id: str) -> list[Change]:
+        """The changes to this law's own words."""
         if work_id not in self._of:
-            rows = []
-            if self.table is not None:
-                rows = self.conn.execute(
-                    text(
-                        "SELECT event_id, effect, scope, locators, date_from, precision, conditions, inserted,"
-                        " insert_after, amending_work, amending_citation, amending_provision, amending_locator,"
-                        f" in_texts, evidence_url, supersedes_event_id, note, date_to, reviewed_at, amending_words"
-                        f" FROM {self.table}"
-                        " WHERE affected_work = :w ORDER BY event_id"
-                    ),
-                    {"w": work_id},
-                ).all()
-            # Older decisions only identify bytes. Never copy a decision to a
-            # sibling edition, even if one of the versions has since been retired.
-            ambiguous = set()
-            if any(r[13] for r in rows):
-                from api.store import tables
-
-                versions = tables["versions"]
-                digest = versions.c.payload["content_hash"].as_string()
-                ambiguous.update(
-                    self.conn.scalars(
-                        select(digest)
-                        .where(versions.c.source_id == work_id)
-                        .group_by(digest)
-                        .having(func.count() > 1)
-                    )
-                )
-            unnamed = self._not_public({r[9] for r in rows if r[9]})
+            found = self._read("affected_work", work_id)
             self._of[work_id] = [
-                Change(r[0], r[1], r[2], tuple(r[3] or ()), r[4], r[5], r[6], tuple(r[7] or ()), r[8],
-                       # The amending law's record, citation, provision, part, link and words: none of
-                       # them when that record is not public now. The change itself is still told.
-                       *((None,) * 4 if r[9] in unnamed else r[9:13]),
-                       {k: v for k, v in (r[13] or {}).items() if k not in ambiguous},
-                       None if r[9] in unnamed else r[14], r[15], r[16], r[17], r[18],
-                       None if r[9] in unnamed else r[19])
-                for r in rows
-            ]  # fmt: skip
+                replace(c, near=_near(c, found)) if c.affected_provision else c for c in found
+            ]
         return self._of[work_id]
+
+    def put_in(self, work_id: str) -> list[Change]:
+        """The later changes to words this Act put into another law. That law changed, and never this Act's
+        own text. One whose law had a public record that the public may not see now is not told."""
+        if work_id not in self._put_in:
+            found = self._read("put_in_by_work", work_id)
+            hidden = self._not_public({c.affected_work for c in found if c.affected_work})
+            self._put_in[work_id] = [c for c in found if c.affected_work not in hidden]
+        return self._put_in[work_id]
+
+    def _read(self, column: str, work_id: str) -> list[Change]:
+        rows = []
+        if self.table is not None:
+            rows = self.conn.execute(
+                text(
+                    "SELECT event_id, effect, scope, locators, date_from, precision, conditions, inserted,"
+                    " insert_after, amending_work, amending_citation, amending_provision, amending_locator,"
+                    f" in_texts, evidence_url, supersedes_event_id, note, date_to, reviewed_at, amending_words,"
+                    f" affected_work, affected_citation, affected_provision, put_in_by_work,"
+                    f" put_in_by_locator, put_in_by_provision FROM {self.table}"
+                    f" WHERE {column} = :w ORDER BY event_id"
+                ),
+                {"w": work_id},
+            ).all()
+        # Older decisions only identify bytes. Never copy a decision to a
+        # sibling edition, even if one of the versions has since been retired.
+        ambiguous = set()
+        if any(r[13] for r in rows):
+            from api.store import tables
+
+            versions = tables["versions"]
+            digest = versions.c.payload["content_hash"].as_string()
+            ambiguous.update(
+                self.conn.scalars(
+                    select(digest)
+                    .where(versions.c.source_id == work_id)
+                    .group_by(digest)
+                    .having(func.count() > 1)
+                )
+            )
+        unnamed = self._not_public({w for r in rows for w in (r[9], r[23]) if w})
+        return [
+            Change(r[0], r[1], r[2], tuple(r[3] or ()), r[4], r[5], r[6], tuple(r[7] or ()), r[8],
+                   # The amending law's record, citation, provision, part, link and words: none of
+                   # them when that record is not public now. The change itself is still told.
+                   *((None,) * 4 if r[9] in unnamed else r[9:13]),
+                   {k: v for k, v in (r[13] or {}).items() if k not in ambiguous},
+                   None if r[9] in unnamed else r[14], r[15], r[16], r[17], r[18],
+                   None if r[9] in unnamed else r[19], *r[20:23],
+                   *((None,) * 3 if r[23] in unnamed else r[23:26]))
+            for r in rows
+        ]  # fmt: skip
 
 
 # --- for the surfaces ------------------------------------------------------------------------------------

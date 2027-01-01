@@ -321,7 +321,9 @@ TOOLS = [
         "provision, the date, and whether each published text of the source includes the change. A repealed "
         "part may no longer be in force, and the published words of any other changed part may not be "
         f"current. {CHANGED_PART} For one part, ask check_currentness. {CURRENTNESS_BASIS} With locator, "
-        "only the changes that reach that part. Only changes a reviewer has checked; none listed does not "
+        "only the changes that reach that part. relation says whose words changed: direct, this source's "
+        "own; on_words_put_in, words this source had put into the law named in amended_law, which changed "
+        "while this source's own text did not. Only changes a reviewer has checked; none listed does not "
         "prove a law was never amended. A page at a time.",
         "inputSchema": {
             "type": "object",
@@ -853,8 +855,11 @@ def _summary_text(name: str, payload: dict) -> str:
             f"legal_status={payload.get('legal_status', 'unknown')}."
         )
     if name == "get_legal_changes":
+        away = payload.get("total_on_words_put_in") or 0
+        own = (payload.get("total") or 0) - away
+        elsewhere = f" {away} more to words it put into another law; its own text stands." if away else ""
         return _truncate_utf8(
-            f"{payload.get('source_id', '')}: {payload.get('total', 0)} reviewed change(s) affecting this record."
+            f"{payload.get('source_id', '')}: {own} reviewed change(s) affecting this record.{elsewhere}"
         )
     if name == "list_expressions":
         items = payload.get("items") or []
@@ -1088,6 +1093,9 @@ def _listed_changes(changes, allowed_source_ids: frozenset[str] | None) -> None:
         if isinstance(change, dict) and change.get("amending_work_id") not in (None, *allowed_source_ids):
             change["amending_work_id"] = None
             change["amending_anchor_id"] = None
+        for named in ("amended_work_id", "put_in_by_work_id"):
+            if isinstance(change, dict) and change.get(named) not in (None, *allowed_source_ids):
+                change.pop(named)
 
 
 def _listed_pack(payload: dict, allowed_source_ids: frozenset[str]) -> dict:

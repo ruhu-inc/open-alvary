@@ -21,7 +21,7 @@ import unicodedata
 from concurrent.futures import Executor
 from dataclasses import dataclass, replace
 
-from api.ask.library import EFFECT, Law, Library, LibraryError, Passage, recorded
+from api.ask.library import EFFECT, Law, Library, LibraryError, Passage, part_elsewhere, recorded
 
 LATER = {"amended_by", "repealed_by", "replaced_by", "superseded_by"}
 TOP = re.compile(r"^(?:sec|art|reg|rule)_([0-9]+[a-z]{0,2})(?:_|$)", re.I)
@@ -62,6 +62,8 @@ class Change:
     passage: Passage | None = None
     whole: bool = False  # recorded for the law without saying which section
     more: tuple[Passage, ...] = ()  # the rest of its words, when they are too long for one passage
+    event: str = ""  # a recorded change's ID: one change can be met from two laws, and is told once
+    of: str = ""  # the part of another law that changed, where this section had only put the words there
 
 
 def part_of(locator: str) -> str:
@@ -295,12 +297,18 @@ def check_law(library: Library, source_id: str, jurisdiction: str, pool: Executo
         for c in reviewed.result():
             if c.get("superseded_by"):
                 continue
+            away = c.get("relation") == "on_words_put_in"
             seen = {t.get("in_this_text") for t in c.get("texts") or [] if t.get("language") == "en"}
-            where = c.get("affected_locators") or [c.get("insert_after") or ""]
+            where = (
+                [c.get("put_in_by_locator") or ""]
+                if away
+                else c.get("affected_locators") or [c.get("insert_after") or ""]
+            )
             change = Change(
                 EFFECT.get(c.get("effect"), "Changed"), c.get("amending_citation") or "a later law",
                 c.get("amending_work_id"), c.get("amending_provision") or "", c.get("note") or "", "reviewed",
-                seen.pop() if len(seen) == 1 else "unknown", c.get("effective_from"),
+                seen.pop() if len(seen) == 1 else "unknown", c.get("effective_from"), event=c.get("event_id") or "",
+                of=part_elsewhere(c) if away else "",
             )  # fmt: skip
             if words := recorded(source_id, c):
                 change = replace(change, passage=words[0], more=tuple(words[1:]))
@@ -352,7 +360,9 @@ class Checker:
 
 def note(passages: list[Passage], checks: dict[str, LawCheck]) -> tuple[list[Passage], list[Passage]]:
     """The passages with their later changes noted, and the later laws' own words, as passages to cite."""
-    out, held, added = [], {(p.source_id, p.locator) for p in passages}, []
+    # A recorded change's words are one passage, whichever of two laws they were met from.
+    key = lambda p: ("", p.locator) if p.recorded else (p.source_id, p.locator)  # noqa: E731
+    out, held, added = [], {key(p) for p in passages}, []
     for p in passages:
         if p.recorded:  # a later law's own words, which are not the words these changes were made to
             out.append(p)
@@ -364,7 +374,7 @@ def note(passages: list[Passage], checks: dict[str, LawCheck]) -> tuple[list[Pas
             notes.append("The check for later changes could not be finished.")
         out.append(p.but(changes=changes, changes_note=" ".join(notes)))
         for c in changes:
-            if c.passage and (c.passage.source_id, c.passage.locator) not in held:
-                held.add((c.passage.source_id, c.passage.locator))
+            if c.passage and key(c.passage) not in held:
+                held.add(key(c.passage))
                 added += [c.passage, *c.more]
     return out, added

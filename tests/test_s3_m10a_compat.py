@@ -119,6 +119,16 @@ ADDED = {
     "GET /sources/{source_id} 200.details: new field": "now has `details`",
     # The amending law's own words beside the change they make.
     "GET /sources/{source_id}/legal-changes 200.items[].amending_words: new field": "can now have `amending_words`",
+    # A later change to words an earlier law put into another law.
+    "GET /sources/{source_id}/legal-changes 200.items[].relation: new field": "`relation`",
+    "GET /sources/{source_id}/legal-changes 200.items[].amended_law: new field": "`amended_law`",
+    "GET /sources/{source_id}/legal-changes 200.items[].amended_work_id: new field": "`amended_work_id`",
+    "GET /sources/{source_id}/legal-changes 200.items[].put_in_by_work_id: new field": "`put_in_by_work_id`",
+    "GET /sources/{source_id}/legal-changes 200.items[].put_in_by_provision: new field": "`put_in_by_provision`",
+    "GET /sources/{source_id}/legal-changes 200.items[].put_in_by_locator: new field": "`put_in_by_locator`",
+    "GET /sources/{source_id}/legal-changes 200.total_direct: new field": "`total_direct`",
+    "GET /sources/{source_id}/legal-changes 200.total_on_words_put_in: new field": "`total_on_words_put_in`",
+    "GET /sources/{source_id} 200.changes_to_words_put_in: new field": "`changes_to_words_put_in`",
     "GET /series: new operation": "list-series",
     "GET /series/{series_id}: new operation": "get-series",
     # M11b-02: changes read by the series their record was published in.

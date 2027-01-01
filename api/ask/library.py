@@ -160,6 +160,13 @@ EFFECT = {
 RECORDED = "These are the amending law's words as a reviewer recorded them. Whether that law has itself been changed since was not checked."
 
 
+def part_elsewhere(c: dict) -> str:
+    """The part of another law that a change reached, in words the law being read had put there."""
+    law = c.get("amended_law") or "another law"
+    part = ", ".join(c.get("inserted") or []) or c.get("affected") or ""
+    return law if part in ("", "whole") else f"{part} of {law}"
+
+
 def recorded(source_id: str, c: dict) -> list[Passage]:
     """The amending law's words as a reviewer recorded them with a change, as passages to cite. The amending
     law may have no record here: the words stand under the law they change, by the change's own ID."""
@@ -169,6 +176,8 @@ def recorded(source_id: str, c: dict) -> list[Passage]:
     by, where = c.get("amending_citation") or "A later law", c.get("amending_provision") or ""
     citation = where if by in where else ", ".join(x for x in (by, where) if x)
     part = ", ".join(c.get("inserted") or []) or c.get("affected") or ""
+    if c.get("relation") == "on_words_put_in":
+        part = part_elsewhere(c)
     did = "added" if c.get("effect") == "inserted" else EFFECT.get(c.get("effect"), "Changed").lower()
     heading = "The whole law: " + did if part == "whole" else f"{part}: {did}" if part else did.capitalize()
     return portions(

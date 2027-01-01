@@ -229,6 +229,9 @@ def test_a_run_publishes_each_reviewed_edition_answer_for_the_versions_that_edit
         def names(self, emails):
             return {}
 
+        def law_link_revisions(self):
+            return []
+
     served = {"doc-a": {"publication_evidence": {"versions": {version.id: {}}}},
               "doc-b": {"publication_evidence": {"versions": {}}}}  # fmt: skip
     assert publish_legal_changes(Review(), store, [], statuses=served, dry_run=True)["changes"]["added"] == 1

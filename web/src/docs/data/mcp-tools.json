@@ -2782,7 +2782,7 @@
   {
     "name": "get_legal_changes",
     "title": "Get a source's changes",
-    "description": "Changes affecting a source, newest first: the parts they substituted, repealed, amended in their words or renumbered, and parts they inserted, with the amending law and provision, the date, and whether each published text of the source includes the change. A repealed part may no longer be in force, and the published words of any other changed part may not be current. A later law may affect the part read, a part inside it, its numbering or a part next to it. Read each change's recorded effect, the parts it names, its date and whether the text read includes it. For one part, ask check_currentness. currentness gives a state and a basis: a basis of record is the status of the whole record, and does not establish the status of one part. With locator, only the changes that reach that part. Only changes a reviewer has checked; none listed does not prove a law was never amended. A page at a time.",
+    "description": "Changes affecting a source, newest first: the parts they substituted, repealed, amended in their words or renumbered, and parts they inserted, with the amending law and provision, the date, and whether each published text of the source includes the change. A repealed part may no longer be in force, and the published words of any other changed part may not be current. A later law may affect the part read, a part inside it, its numbering or a part next to it. Read each change's recorded effect, the parts it names, its date and whether the text read includes it. For one part, ask check_currentness. currentness gives a state and a basis: a basis of record is the status of the whole record, and does not establish the status of one part. With locator, only the changes that reach that part. relation says whose words changed: direct, this source's own; on_words_put_in, words this source had put into the law named in amended_law, which changed while this source's own text did not. Only changes a reviewer has checked; none listed does not prove a law was never amended. A page at a time.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2866,11 +2866,20 @@
         },
         "LegalChangeView": {
           "additionalProperties": true,
-          "description": "One reviewed change by a later law to a record's words (legal-status plan, Phase 2B), with whether\neach of its published texts includes it.",
+          "description": "One reviewed change by a later law to a record's words (legal-status plan, Phase 2B), with whether\neach of its published texts includes it. ``on_words_put_in``: the later law changed another law, in\nwords this record had put there; this record's own text did not change.",
           "properties": {
             "event_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
               "title": "Event Id",
+              "type": "string"
+            },
+            "relation": {
+              "default": "direct",
+              "enum": [
+                "direct",
+                "on_words_put_in"
+              ],
+              "title": "Relation",
               "type": "string"
             },
             "effect": {
@@ -3065,6 +3074,68 @@
               "default": null,
               "title": "Amending Words"
             },
+            "amended_law": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Amended Law"
+            },
+            "amended_work_id": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Amended Work Id"
+            },
+            "put_in_by_work_id": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Put In By Work Id"
+            },
+            "put_in_by_provision": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Put In By Provision"
+            },
+            "put_in_by_locator": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Put In By Locator"
+            },
             "supersedes": {
               "anyOf": [
                 {
@@ -3113,6 +3184,30 @@
           "minimum": 0,
           "title": "Total",
           "type": "integer"
+        },
+        "total_direct": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total Direct"
+        },
+        "total_on_words_put_in": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total On Words Put In"
         },
         "items": {
           "items": {
@@ -4873,6 +4968,18 @@
           ],
           "default": null,
           "title": "Publications"
+        },
+        "changes_to_words_put_in": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Changes To Words Put In"
         }
       },
       "required": [

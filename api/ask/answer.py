@@ -64,7 +64,7 @@ Rules:
 
 def shown(passages: list[Passage], records: dict[str, str]) -> str:
     """The passages as the writer reads them. ``records``: by law, what our record says of its status."""
-    out, told_at, stated = [], {}, set()
+    out, told_at, stated, changed = [], {}, set(), {}
     for n, p in enumerate(passages, 1):
         lines = [f"[{n}] {p.citation}" + (f" · {p.heading}" if p.heading else "")]
         if p.status and p.status != "unknown":
@@ -77,7 +77,17 @@ def shown(passages: list[Passage], records: dict[str, str]) -> str:
                 "yes": "The words below already include it.",
                 "no": "The words below do not include it.",
             }.get(c.in_text, "")
+            first = changed.setdefault(c.event or object(), (n, c.of))
+            if first[0] != n and (c.of or first[1]):
+                lines.append(f"LATER CHANGE: the same change as at [{first[0]}]; tell it once.")
+                continue
             by = f"{c.effect} by {c.by_provision or c.by_title}{where}."
+            if c.of:
+                lines.append(
+                    f"LATER CHANGE TO ANOTHER LAW: {c.of}, in words this section had put there. {by} "
+                    "The words below are this law's own, and did not change."
+                )
+                continue
             if c.whole:
                 by = f"section not recorded. {by} What it did: {c.words or ('read that passage.' if where else 'not recorded')}"
             lines.append(f"LATER CHANGE: {by} {told}".strip())
@@ -98,7 +108,8 @@ Add nothing that was not already said, and keep to the length and form asked for
 
 
 def _same(a: Passage, b: Passage | None) -> bool:
-    return b is not None and (a.source_id, a.locator) == (b.source_id, b.locator)
+    same = b is not None and a.locator == b.locator
+    return same and (a.source_id == b.source_id or bool(a.recorded and b.recorded))
 
 
 def _reader_url(library: Library, source_id: str, passage: Passage | None) -> str:
@@ -123,7 +134,7 @@ def source(n: int, p: Passage, library: Library) -> dict:
         "status_note": law.status_note if law else "", "official_url": law.official_url if law else p.recorded if p.recorded.startswith("http") else None,
         "url": _reader_url(library, p.source_id, p),
         "changes": [
-            {"effect": c.effect, "by": c.by_provision or c.by_title, "found": c.found, "in_text": c.in_text, "when": c.when,
+            {"effect": f"{c.of}: {c.effect.lower()}" if c.of else c.effect, "by": c.by_provision or c.by_title, "found": c.found, "in_text": c.in_text, "when": c.when,
              "whole": c.whole, "did": c.words if c.whole else "",
              "url": _reader_url(library, c.by_source or p.source_id, c.passage) if c.by_source or (c.passage and c.passage.recorded) else None}
             for c in p.changes

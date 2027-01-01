@@ -180,6 +180,12 @@ A change reaches the part it names, the parts inside it and the parts that hold 
 
 > Note: A repealed part may no longer be in force, and the words of any other changed part may not be current. A later law may affect the part read, a part inside it, its numbering or a part next to it. Read each change's recorded effect, the parts it names, its date and whether the text read includes it. For one part, ask [Check cited parts](/docs/api/check-currentness). `currentness` gives a `state` and a `basis`: a `basis` of `record` is the status of the whole record, and does not establish the status of one part. The answer for s. 41 doesn't establish the status of a s. 41A inserted after it. Where a change may have altered the words you read, don't present them as the current law: read the amending provision. Tell your users of every such change.
 
+### Words put into another law
+
+An amending law puts words into a main law. When a later law changes those words, it is the main law that changes: the amending law's own text stays as it was published. So the change is listed on both records, by one `event_id`. On the main law its `relation` is `direct`. On the amending law it is `on_words_put_in`, with the main law in `amended_law`, and it is not in that record's `changes_summary` or in the `unapplied_changes` of its parts. `affected` then names the part of the main law.
+
+This works where the main law has no public record: `amended_law` gives its name as cited, and there is no `amended_work_id`.
+
 ## Case law: citations and treatment
 
 A judgment's history also lists, paragraph by paragraph, the provisions and the judgments it cites. Each comes from the judgment's published text: we read the citations in each numbered paragraph, and a reviewer confirms each one against the paragraph before it is listed. Nothing is guessed: a citation we read but no one has confirmed is not listed.

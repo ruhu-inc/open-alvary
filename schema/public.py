@@ -222,6 +222,8 @@ class SourceDetail(SourceView):
     # Absent when none is published: not every record's details are reviewed, and a case in which a name is
     # withheld has none.
     details: RecordDetails | None = Field(**OMIT)
+    # How many later changes there are to words this record put into another law: its own text stands.
+    changes_to_words_put_in: int | None = Field(**OMIT)
 
 
 class RightsViewRecord(RightsRecord):
@@ -885,9 +887,11 @@ class ChangeInText(WireModel):
 
 class LegalChangeView(WireModel):
     """One reviewed change by a later law to a record's words (legal-status plan, Phase 2B), with whether
-    each of its published texts includes it."""
+    each of its published texts includes it. ``on_words_put_in``: the later law changed another law, in
+    words this record had put there; this record's own text did not change."""
 
     event_id: ID
+    relation: Literal["direct", "on_words_put_in"] = "direct"
     effect: Literal["substituted", "inserted", "repealed", "words_amended", "renumbered"]
     affected: str
     affected_locators: tuple[str, ...] = ()
@@ -907,6 +911,13 @@ class LegalChangeView(WireModel):
     # The amending law's own words, as a reviewer took them from its text; absent when not recorded, or when
     # no text of the record is published.
     amending_words: str | None = Field(**OMIT)
+    # For ``on_words_put_in``: the law whose words changed, and its record where the public may see it.
+    amended_law: str | None = Field(**OMIT)
+    amended_work_id: ID | None = Field(**OMIT)
+    # The earlier law that put the changed words in, where its record is public, and its provision.
+    put_in_by_work_id: ID | None = Field(**OMIT)
+    put_in_by_provision: str | None = Field(**OMIT)
+    put_in_by_locator: str | None = Field(**OMIT)
     supersedes: ID | None = None
     superseded_by: ID | None = None
 
@@ -914,6 +925,9 @@ class LegalChangeView(WireModel):
 class LegalChangePage(WireModel):
     source_id: ID
     total: int = Field(ge=0)
+    # Counted apart, where there are any to words the record put into another law.
+    total_direct: int | None = Field(**OMIT)
+    total_on_words_put_in: int | None = Field(**OMIT)
     items: tuple[LegalChangeView, ...]
     next_cursor: str | None = None
 

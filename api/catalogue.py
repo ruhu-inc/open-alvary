@@ -605,6 +605,7 @@ class LegacyCatalogue:
             **fields
             | {
                 "changes_summary": self._changes_summary(*pair),
+                "changes_to_words_put_in": self._put_in_count(view.id) or None,
                 "publications": self._series().publications(view.id) or None,
             }
         )
@@ -650,15 +651,40 @@ class LegacyCatalogue:
 
         ``current`` leaves out what a later review corrected, before anything is sorted, counted or cut
         (AR25): a reader's page is never filled by corrected answers. The history keeps them all.
-        ``page_words`` ends a page early once it holds that many bytes of amending words."""
-        from retrieval.qualifications import Qualifier, reaches, shared_labeller
+        ``page_words`` ends a page early once it holds that many bytes of amending words.
+
+        The later changes to words the record put into another law are listed too, each saying so
+        (``relation``) and naming that law: one change, seen from both laws by one id."""
+        from retrieval.qualifications import Qualifier, affected, holds, reaches, shared_labeller
 
         source, rights = self._require(source_id)
         changes = self._changes_reader().of(source.id)
         versions = list(self._approved(source, rights))
         label = shared_labeller([self._ordered_nodes(v) for v in versions], source.document_type)
-        later = {c.supersedes: c.event_id for c in changes if c.supersedes}
+        put_in = self._changes_reader().put_in(source.id)
+        later = {c.supersedes: c.event_id for c in [*changes, *put_in] if c.supersedes}
         found = [c for c in changes if locator is None or reaches(c, locator)]
+        found += [
+            c for c in put_in
+            if locator is None or holds(c.put_in_by_locator, locator) or holds(locator, c.put_in_by_locator)
+        ]  # fmt: skip
+        elsewhere = {c.event_id for c in put_in}
+        laws = {}
+
+        def amended(work: str | None):
+            """The title and the labels of the law a change was made to, where its record is public."""
+            if work not in laws:
+                try:
+                    of, its = self._require(work) if work else (None, None)
+                except SourceUnavailable:
+                    of = None
+                laws[work] = (
+                    (of.title, shared_labeller([self._ordered_nodes(v) for v in self._approved(of, its)],
+                                               of.document_type))
+                    if of else (None, lambda x: x or "")
+                )  # fmt: skip
+            return laws[work]
+
         if current:
             found = [c for c in found if c.event_id not in later]
         found.sort(key=lambda c: (c.date_from or date.max, c.event_id), reverse=True)
@@ -672,14 +698,15 @@ class LegacyCatalogue:
             # The words of a record whose own text is not published are not published either.
             amending = c.amending_words if versions else None
             words += len((amending or "").encode())
+            away = c.event_id in elsewhere
+            law, cite = amended(c.affected_work) if away else (None, label)
             if items and page_words is not None and words > page_words:
                 break  # the rest are on the next page
             items.append(
                 LegalChangeView(
                     event_id=c.event_id, effect=c.effect,
-                    affected=label(c.insert_after) if c.effect == "inserted"
-                    else "whole" if c.scope == "whole"
-                    else ", ".join(label(x) for x in c.locators),
+                    relation="on_words_put_in" if away else "direct",
+                    affected=affected(c, cite),
                     affected_locators=c.locators,
                     inserted=c.inserted if c.effect == "inserted" else None,
                     insert_after=c.insert_after if c.effect == "inserted" else None,
@@ -692,15 +719,21 @@ class LegacyCatalogue:
                     texts=tuple(
                         ChangeInText(version_id=v.id, language=v.language, content_hash=v.content_hash,
                                      in_this_text=(c.in_texts or {}).get(v.id, "unknown"))
-                        for v in versions
+                        for v in (() if away else versions)
                     ),
+                    amended_law=(law or c.affected_citation) if away else None,
+                    amended_work_id=c.affected_work if away else None,
+                    put_in_by_work_id=c.put_in_by_work, put_in_by_provision=c.put_in_by_provision,
+                    put_in_by_locator=c.put_in_by_locator,
                     evidence_url=c.evidence_url, note=c.note, amending_words=amending, supersedes=c.supersedes,
                     superseded_by=later.get(c.event_id),
                 )
             )  # fmt: skip
         after = start + len(items)
+        away = sum(c.event_id in elsewhere for c in found)
         return LegalChangePage(
             source_id=source.id, total=len(found), items=tuple(items),
+            total_direct=len(found) - away if away else None, total_on_words_put_in=away or None,
             next_cursor=_cursor(after, "changes") if after < len(found) else None,
         )  # fmt: skip
 
@@ -762,6 +795,11 @@ class LegacyCatalogue:
         """How many of those a text is not recorded as including: an unchecked one counts."""
         counts = self.changes_in(source_id, version_id)
         return counts["omitted"] + counts["partial"] + counts["unchecked"]
+
+    def _put_in_count(self, source_id: str) -> int:
+        found = self._changes_reader().put_in(source_id)
+        corrected = {c.supersedes for c in found if c.supersedes}
+        return sum(c.event_id not in corrected for c in found)
 
     def _changes_summary(self, source, rights):
         """What later laws did to the record's words, before any part is read (Phase 2B)."""
