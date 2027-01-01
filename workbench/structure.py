@@ -2898,6 +2898,13 @@ class ActBuilder(Builder):
         self.listed_opened.append((f"sec_{slug(found.group(1))}", leaf))
         return found
 
+    @staticmethod
+    def opens(node: Node, locator: str, index: int) -> bool:
+        """Whether a line is the one that opened the section at ``locator``, whichever rule read its number ("3—(1)")."""
+        while node is not None and node.locator != locator:
+            node = node.parent
+        return node is not None and min(i for held in node.walk() for i in held.leaves) == index
+
     def check_listed(self) -> None:
         """Errors for the lines LISTED_SECTION matches that did not settle: a section the contents list that no line
         opened, its words read into another provision, or one numbered again after such a line opened it. A heading
@@ -2928,7 +2935,7 @@ class ActBuilder(Builder):
                             "not the next one due: the pages may be out of order, a section before it may be missing, "
                             "or a quotation may have lost its closing mark",
                         )
-                elif "quotation" in kinds or openers.get(locator) is leaf:
+                elif "quotation" in kinds or openers.get(locator) is leaf or self.opens(node, locator, index):
                     continue
                 elif locator in openers:
                     again.add(locator)

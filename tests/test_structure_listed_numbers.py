@@ -152,6 +152,11 @@ def test_an_unmarked_quotation_and_the_real_section_never_merge(quoted):
     assert body(listing(1, 2, 3, 4), lines)[1] == {"section_numbered_again"}
 
 
+@pytest.mark.parametrize("printed", ["2—(1)", "2 —(1)", "2 — (1)", "2- (1)", "2 - (1)", "2-(1)"])
+def test_a_sections_own_first_line_is_no_second_number(printed):
+    assert body(listing(1, 2, 3), numbered(["1.", printed, "3."])) == (["sec_1", "sec_2", "sec_3"], set())
+
+
 def test_a_numbered_recital_before_section_1_is_an_error():
     lines = ["1 - Whereas the Assembly desires to regulate affairs;", *numbered(["1 - (1)", "2 - (1)"])]
     assert body(listing(1, 2), lines)[1] == {"section_numbered_again"}
