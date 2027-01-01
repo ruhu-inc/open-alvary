@@ -113,7 +113,7 @@ from schema.models import (
     TreatyStatus,
 )
 from schema.record import EVENTS
-from workbench import content
+from workbench import content, structure
 from workbench.content import Library
 from workbench.record_view import label_of, steps_for
 from workbench.review import Review
@@ -208,8 +208,9 @@ def published_work_id(act: dict, aliases: dict[str, str] | None = None) -> str:
 
 # ---------- the owner's collection decision ----------
 def decision_path(jurisdiction: str) -> Path:
-    if not re.fullmatch(r"[a-z]{2}", jurisdiction):
-        raise Refused("A jurisdiction is a two-letter country code.")
+    # A regional body's code ("aa-cemac") is a jurisdiction like a country's (schema/jurisdictions.json).
+    if not re.fullmatch(r"[a-z]{2}|aa-[a-z]{2,10}", jurisdiction):
+        raise Refused('A jurisdiction is a two-letter country code, or a regional body\'s ("aa-cemac").')
     return DECISIONS / f"{jurisdiction}-catalogue.json"
 
 
@@ -1986,9 +1987,9 @@ def texts_from_workbench(
                 f"{len(built.errors)} problem(s) in its text's structure, first: {built.errors[0].message}"
             )
             continue
-        bound = (head.get("text_sha256"), head.get("structure_sha256"))
-        made = (head.get("serialization_profile"), head.get("structure_rules"))
-        if bound != (built.text_sha256, built.structure_sha256) or made != (built.profile_id, built.rules_id):
+        bound = tuple(head.get(key) for key in TEXT_SUBSTANCE)
+        made = (built.text_sha256, built.structure_sha256, built.profile_id, built.rules_id)
+        if not structure.approval_covers(bound, made):
             found.skipped[act["id"]] = (
                 "its approval does not cover this text and structure (approved before they were bound, "
                 "or the rules changed): approve it again"
@@ -3494,6 +3495,16 @@ NOT_CURRENT = "its approval is not current: approve it again"
 EDIT_WAITS = "it was changed after its approval: what was public stays as it was until it is approved again"
 
 
+def _coming_down(reading: Reading, taken: dict, records: set[str], texts: set[str]) -> dict:
+    """What a real run would take from public view, by name, for the person who decides whether to run it.
+    What is withheld or withdrawn in confidence is counted and never named."""
+    held = reading.texts.withheld | reading.texts.confidential | set(taken["in_confidence"])
+    told = sorted(work for work in records if work not in held)
+    read = sorted(text for text in texts if text.rsplit(" (", 1)[0] not in held)
+    unnamed = len(records) + len(texts) - len(told) - len(read)
+    return {"records": told, "texts": read, "in_confidence": unnamed}
+
+
 def publish_country(
     reading: Reading,
     review,
@@ -3632,12 +3643,15 @@ def publish_country(
             found = too_large_texts(public_store.load(), jurisdiction, reading.texts)
         summary["texts"]["too_large_for_record_page"] = len(found)
         summary["texts_too_large"] = _reasons({entry["text"]: entry["why"] for entry in found}, most=cap)
+        if cap is None:  # a dry run
+            summary["coming_down"] = _coming_down(reading, taken, gone_records, gone_texts)
         for entry in found:
             row = rows.get(entry["document"])
             if row is not None and not row["reason"]:
                 row["reason"] = f"{record_page.TOO_LARGE}: {entry['why']}"
         return summary
 
+    gone_records, gone_texts = set(taken["taken_down"]), set(taken["withdrawn"])
     done = {"taken_down": len(taken["taken_down"])}
     undone = {"withdrawn": len(taken["withdrawn"]), "superseded": len(taken["superseded"])}
     try:
@@ -3648,6 +3662,7 @@ def publish_country(
             if removed:
                 taken["records_public"].difference_update(removed)
                 done["taken_down"] += len(removed)
+                gone_records.update(removed)
                 for row in rows.values():
                     if row["work"] in removed:
                         row.update(details="taken_down", reason=str(refused))
@@ -3676,6 +3691,7 @@ def publish_country(
     if records["taken_down"]:
         held_back.update(records["taken_down"])
         done["taken_down"] += len(records["taken_down"])
+        gone_records.update(records["taken_down"])
         for row in rows.values():
             if row["work"] in records["taken_down"]:
                 row.update(details="taken_down", reason="its replacement could not be published")
@@ -3740,6 +3756,7 @@ def publish_country(
             row["reason"] = row["reason"] or why
     summary["text_decision_until"] = text_decision["expires_at"][:10]
     summary["texts"] = _count(report)
+    gone_texts.update(report["withdrawn"])
     for key, count in undone.items():
         summary["texts"][key] += count
     summary["texts_skipped"] = _reasons(report["skipped"], most=cap)

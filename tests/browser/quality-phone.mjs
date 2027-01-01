@@ -35,7 +35,8 @@ try{
     json.text_check.warnings=[head(1),alone,head(2),head(3)];
     json.text_check.left_out_reasons={
       not_printed:"Nothing like it is printed there: the machine misread the page",
-      not_law:"It is printed, but is no part of the law: a stamp, a header, a handwritten mark"};
+      not_law:"It is printed, but is no part of the law: a stamp, a header, a handwritten mark",
+      other_language:"It is another language's version of the law, printed on the same page"};
     json.approved=approved;
     if(approved)json.publication_problem=null;
     json.readiness={...json.readiness,ready:false,left_out:[1,2,2,3]};

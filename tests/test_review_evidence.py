@@ -689,6 +689,21 @@ def test_an_approval_signs_the_reasons_and_they_stand_while_it_does(longer):
     assert now["approved"] and now["readiness"]["left_out"] == []
 
 
+def test_words_of_another_languages_column_have_a_true_reason(longer):
+    """Eleven documents of 2026-12-30 waited on this: no answer offered was true of them."""
+    editor, signer = reviewed(longer, "2. Citation.")
+    check = editor.get(DOCUMENT).json()["text_check"]
+    assert "another language" in check["left_out_reasons"]["other_language"]
+    [warning] = left(editor)
+    body = {"key": warning["key"], "looked": True, "reason": "other_language"}
+    assert editor.post(DOCUMENT + "/warnings", json=body).is_success
+    [answered] = left(editor)
+    assert answered["looked"]["why"] == check["left_out_reasons"]["other_language"]
+    approved = approve(signer)
+    assert approved.is_success, approved.text
+    assert [r["why"] for r in signed_source(longer, approved)["reasons"]] == ["other_language"]
+
+
 def test_a_document_approved_before_the_question_is_not_told_to_revoke(longer):
     """Approved before left-out words were asked about: the approval stands, and the refusal says when to answer."""
     editor, signer = reviewed(longer, "2. Citation.")

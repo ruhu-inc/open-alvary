@@ -52,6 +52,7 @@ from workbench import (
     findings,
     identity,
     inventory,
+    kept_summaries,
     lapsed,
     outcome,
     page_hints,
@@ -760,12 +761,12 @@ def create_app(
             }
         )
 
-    def in_batches(documents: list[dict], build, *, events: bool = False) -> list:
+    def in_batches(documents: list[dict], build, *, events: bool = False, done=None) -> list:
         """build(document, prefetched, last_event) for each document, in order. Their pages, Details,
         component Details, approvals (and, with events, latest audit events) are read a hundred
         documents at a time in a few queries, and six are built at once: a list of many documents on a
         fresh instance would otherwise read each one by one and run past the request timeout. Chunks
-        keep no more than a hundred documents' pages in memory."""
+        keep no more than a hundred documents' pages in memory. ``done(chunk, built)`` is told of each."""
         if not documents:
             return []
         components = store.latest_component_details_all()
@@ -794,54 +795,110 @@ def create_app(
 
             if len(chunk) > 4:
                 with ThreadPoolExecutor(max_workers=6) as pool:
-                    out.extend(pool.map(one, chunk))
+                    built = list(pool.map(one, chunk))
             else:
-                out.extend(one(document) for document in chunk)
+                built = [one(document) for document in chunk]
+            if done is not None:
+                done(chunk, built)
+            out.extend(built)
         return out
 
     # Each worked-on document's summary (the home page and the list) and page tasks (the work queue),
-    # from one reading of it, kept until its latest event or details revision changes.
+    # from one reading of it, kept until its review changes: here, and in the review database for the next
+    # copy (workbench.kept_summaries).
     kept: dict[str, tuple[tuple, dict, list[dict]]] = {}
     kept_lock = threading.Lock()
+    between_copies = kept_summaries.Kept(store, library)
+    earlier: dict[str, dict] = {}  # documents whose summary an earlier release made: shown until made again
+    renewing = threading.Event()  # set while this copy makes those again as it starts (warm_summaries)
+
+    def review_stamps():
+        """How a document's review stands, as a stamp that changes with it. A status is its work's, so it
+        changes for every language version though it was saved on one."""
+        activity, saved = store.activity_stamps(), store.detail_stamps()
+        components, statuses = store.component_detail_stamps(), store.status_stamps()
+
+        def stamp(document: dict) -> tuple | None:
+            work = details_key(document)
+            own = (activity.get(document["id"]), saved.get(work), components.get(document["id"]))
+            return None if own == (None, None, None) else (*own, statuses.get(work))
+
+        return stamp
+
+    def build_summaries(documents: list[dict], stamps: dict[str, tuple | None]) -> list:
+        """The summary and page tasks of each document, kept for the next copy as they are made."""
+        began = store.activity_began()
+
+        def build(document: dict, prefetched: dict, last_event) -> tuple[dict, list[dict]]:
+            now = state(library.act(document["id"]), prefetched=prefetched)
+            row = document_summary(document, now=now, last_event=last_event)
+            tasks = queue.page_tasks(
+                listed(document), now["readiness"], now["latest"], began.get(document["id"])
+            )
+            started = (stamps[document["id"]] or (None, None))[:2] != (None, None)
+            return (
+                {k: v for k, v in row.items() if not k.startswith("_")},
+                [{**t, "started": started} for t in tasks],
+            )
+
+        def done(chunk: list[dict], built: list) -> None:
+            between_copies.add(
+                [(d, stamps[d["id"]], *both) for d, both in zip(chunk, built, strict=True) if stamps[d["id"]]]
+            )
+
+        return in_batches(documents, build, events=True, done=done)
 
     def worked_on() -> list[tuple[dict, tuple[dict, list[dict]] | None]]:
         """Every document with its summary and page tasks, or None for one nobody has worked on: the
         worked-on ones built in batches and kept until they change. One request builds at a time;
         another waits and then finds them kept."""
         with kept_lock:
-            activity, saved = store.activity_stamps(), store.detail_stamps()
-            components, began = store.component_detail_stamps(), store.activity_began()
+            stamp_of = review_stamps()
             found: list[tuple[dict, tuple[dict, list[dict]] | None]] = []
-            to_build: list[tuple[int, dict, tuple]] = []
+            to_build: list[tuple[int, dict]] = []
+            stamps: dict[str, tuple | None] = {}
             for index, document in enumerate(library.documents()):
                 doc_id = document["id"]
-                stamp = (activity.get(doc_id), saved.get(details_key(document)), components.get(doc_id))
-                untouched_yet = stamp == (None, None, None)
-                before = None if untouched_yet else kept.get(doc_id)
+                stamp = stamp_of(document)
+                before = None if stamp is None else kept.get(doc_id)
+                if stamp is not None and before is None and (taken := between_copies.take(document, stamp)):
+                    row, tasks, current = taken
+                    if current or renewing.is_set():
+                        before = kept[doc_id] = (stamp, row, tasks)
+                        if not current:
+                            earlier[doc_id] = document
                 if before is not None and before[0] == stamp:
                     found.append((document, before[1:]))
                     continue
                 found.append((document, None))
-                if not untouched_yet or document.get("page_count") is None:
-                    to_build.append((index, document, stamp))
+                if stamp is not None or document.get("page_count") is None:
+                    to_build.append((index, document))
+                    stamps[doc_id] = stamp
 
-            def build(document: dict, prefetched: dict, last_event) -> tuple[dict, list[dict]]:
-                now = state(library.act(document["id"]), prefetched=prefetched)
-                row = document_summary(document, now=now, last_event=last_event)
-                tasks = queue.page_tasks(
-                    listed(document), now["readiness"], now["latest"], began.get(document["id"])
-                )
-                started = (activity.get(document["id"]), saved.get(details_key(document))) != (None, None)
-                return (
-                    {k: v for k, v in row.items() if not k.startswith("_")},
-                    [{**t, "started": started} for t in tasks],
-                )
-
-            built_now = in_batches([document for _, document, _ in to_build], build, events=True)
-            for (index, document, stamp), (row, tasks) in zip(to_build, built_now, strict=True):
-                kept[document["id"]] = (stamp, row, tasks)
+            built_now = build_summaries([document for _, document in to_build], stamps)
+            for (index, document), (row, tasks) in zip(to_build, built_now, strict=True):
+                kept[document["id"]] = (stamps[document["id"]], row, tasks)
+                earlier.pop(document["id"], None)
                 found[index] = (document, (row, tasks))
             return found
+
+    def renew_earlier() -> int:
+        """Make again the summaries an earlier release made, a hundred at a time, while the lists show them."""
+        renewed = 0
+        while True:
+            with kept_lock:
+                chunk = [earlier[doc_id] for doc_id in list(earlier)[:100]]
+            if not chunk:
+                return renewed
+            stamp_of = review_stamps()
+            stamps = {document["id"]: stamp_of(document) for document in chunk}
+            built = build_summaries(chunk, stamps)
+            with kept_lock:
+                for document, (row, tasks) in zip(chunk, built, strict=True):
+                    # One a visitor had made since, from a later save, stands.
+                    if earlier.pop(document["id"], None) is not None:
+                        kept[document["id"]] = (stamps[document["id"]], row, tasks)
+            renewed += len(chunk)
 
     def summaries() -> list[dict]:
         return [both[0] if both else untouched(document) for document, both in worked_on()]
@@ -858,7 +915,8 @@ def create_app(
     async def warm_summaries():
         """Build every worked-on document's summary and page tasks before this copy takes visitors: the
         home page, the list and the work queue wait for them, and on a fresh copy (after a release, or a
-        second copy under load) the first visitor otherwise waited 1 to 3 minutes. Waits at most
+        second copy under load) the first visitor otherwise waited 1 to 3 minutes. Those the review database
+        keeps are only read; after a release they are shown and made again. Waits at most
         ALVARY_REVIEW_WARM_SECONDS (0, the default, is off), so a slow build never stops a copy from
         starting; the build then finishes in the background, and a visitor waits only for what is left."""
         seconds = float(os.environ.get("ALVARY_REVIEW_WARM_SECONDS", "0") or 0)
@@ -866,13 +924,26 @@ def create_app(
             return
         began = time.monotonic()
 
+        renewing.set()
+
         def build():
             try:
                 rows = summaries()
                 print(
                     f"Summaries ready: {len(rows)} documents in {time.monotonic() - began:.0f} s", flush=True
                 )
+                if renewed := renew_earlier():
+                    print(
+                        f"Summaries made again after a release: {renewed} documents in "
+                        f"{time.monotonic() - began:.0f} s",
+                        flush=True,
+                    )
             except Exception as error:  # never stops the copy: the first visitor builds them instead
+                with kept_lock:  # none an earlier release made is left to stand for this one's
+                    renewing.clear()
+                    for doc_id in earlier:
+                        kept.pop(doc_id, None)
+                    earlier.clear()
                 print(f"Summaries not built at start ({type(error).__name__}: {error})", flush=True)
 
         worker = threading.Thread(target=build, name="warm-summaries", daemon=True)

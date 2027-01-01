@@ -212,6 +212,12 @@ resource "google_cloud_scheduler_job" "publish" {
     retry_count = 0 # the next night is a retry
   }
 
+  # A person pauses and resumes the nightly run (gcloud scheduler jobs pause, resume): an apply for
+  # anything else must not start publishing again behind them (2026-12-30).
+  lifecycle {
+    ignore_changes = [paused]
+  }
+
   http_target {
     http_method = "POST"
     uri         = "https://run.googleapis.com/v2/${google_cloud_run_v2_job.publish[0].id}:run"

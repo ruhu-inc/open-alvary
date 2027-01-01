@@ -37,6 +37,19 @@ def _extract_block(text: str, header_pattern: str) -> str:
 # --- Terraform invariants -------------------------------------------------------------------------
 
 
+def test_an_apply_never_resumes_a_paused_nightly_run():
+    env = WORKBENCH_TF.parent
+    block = _extract_block(
+        (env / "publish.tf").read_text(), r'resource "google_cloud_scheduler_job" "publish" \{'
+    )
+    assert re.search(r"ignore_changes\s*=\s*\[paused\]", block)
+
+
+def test_the_migrate_job_has_the_memory_the_seed_needs():
+    jobs = (WORKBENCH_TF.parent / "jobs.tf").read_text()
+    assert 'migrate = "4Gi"' in jobs and 'memory = lookup(local.job_memory, each.key, "1Gi")' in jobs
+
+
 def _default(text: str, variable: str) -> str:
     block = _extract_block(text, rf'variable\s+"{variable}"\s*\{{')
     found = re.search(r'default\s*=\s*"?([^"\n]+?)"?\s*$', block, re.MULTILINE)

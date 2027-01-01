@@ -89,7 +89,11 @@ def row(store, library, act_id: str, prefetched: dict) -> dict:
         if act.get("text_held"):
             out["publishes"] = "held"
         else:
-            out["publishes"] = "errors" if built.errors else ("ok" if bound == made else "not_covered")
+            out["publishes"] = (
+                "errors"
+                if built.errors
+                else ("ok" if structure.approval_covers(bound, made) else "not_covered")
+            )
     return out
 
 

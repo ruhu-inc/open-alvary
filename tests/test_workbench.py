@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import re
 import time
@@ -7,9 +8,10 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import text, update
 
-from workbench import auth, content, details, queue, record_view
+from workbench import auth, content, details, kept_summaries, queue, record_view
+from workbench import store as review_store
 from workbench.app import STATIC, create_app
 from workbench.store import Store, connect, session
 
@@ -1125,6 +1127,93 @@ def test_a_new_copy_builds_its_summaries_before_taking_visitors(world, monkeypat
         assert "Summaries ready: 1 documents" in capsys.readouterr().out
         assert browser.post("/auth/dev", json={"email": "reviewer@example.org"}).status_code == 200
         assert browser.get("/api/overview").json()["totals"]["documents"] == 1
+
+
+def the_lists(browser):
+    tasks = [{**t, "age_days": None} for t in browser.get("/api/queue").json()["tasks"]]
+    listed = browser.get("/api/documents").json()["documents"]
+    return json.loads(re.sub(r'"checked_at": "[^"]+"', '"checked_at": ""', json.dumps([listed, tasks])))
+
+
+def test_the_next_copy_reads_the_summaries_kept_and_opens_no_document(world, monkeypatch):
+    store, library = world
+    first = signed_in(world, "reviewer@example.org")
+    save(first)
+    shown = the_lists(first)
+    assert shown[0][0]["checked"] == 1 and store.kept_summaries(kept_summaries.SHAPE)
+    second = signed_in(world, "reviewer@example.org")
+    with monkeypatch.context() as closed:
+        closed.setattr(library, "reading", lambda act_id: pytest.fail("a document was opened"))
+        assert the_lists(second) == shown
+    # A page saved since: made again.
+    save(second, page=2)
+    third = signed_in(world, "reviewer@example.org")
+    assert the_lists(third)[0][0]["checked"] == 2
+
+
+@pytest.mark.parametrize("change", ["setting", "reading", "status"])
+def test_a_kept_summary_is_not_used_when_what_it_was_made_from_changed(world, monkeypatch, change):
+    store, library = world
+    save(signed_in(world, "reviewer@example.org"))
+    the_lists(signed_in(world, "reviewer@example.org"))
+    if change == "setting":
+        monkeypatch.setenv("ALVARY_REVIEW_STATUS_GATE", "on")
+    elif change == "reading":
+        path = library.staging_for(ACT) / f"{ACT}.reading.json"
+        path.write_text(path.read_text() + "\n")
+    else:  # saved on another language version: the work's status is this one's too
+        monkeypatch.setattr(store, "status_stamps", lambda: {library.listed(ACT).get("work") or ACT: 1})
+    opened, real = [], library.reading
+    monkeypatch.setattr(library, "reading", lambda act_id: opened.append(act_id) or real(act_id))
+    the_lists(signed_in(world, "reviewer@example.org"))
+    assert ACT in opened
+
+
+def test_after_a_release_the_lists_show_the_summaries_kept_while_they_are_made_again(
+    world, monkeypatch, capsys
+):
+    store, library = world
+    save(signed_in(world, "reviewer@example.org"))
+    the_lists(signed_in(world, "reviewer@example.org"))
+    (row,) = store.kept_summaries(kept_summaries.SHAPE).values()
+    monkeypatch.setattr(kept_summaries, "code", lambda: "f" * 64)  # the new release
+    monkeypatch.setenv("ALVARY_REVIEW_WARM_SECONDS", "30")
+    with client(world) as browser:
+        out = capsys.readouterr().out
+        assert "Summaries ready: 1 documents" in out
+        assert "Summaries made again after a release: 1 documents" in out
+        assert browser.post("/auth/dev", json={"email": "reviewer@example.org"}).status_code == 200
+        assert browser.get("/api/documents").json()["documents"][0]["checked"] == 1
+    (again,) = store.kept_summaries(kept_summaries.SHAPE).values()
+    assert again[1] == "f" * 64 and again[0] == row[0]
+    # One of another shape is never read.
+    assert store.kept_summaries(kept_summaries.SHAPE + 1) == {}
+
+
+def test_an_earlier_releases_summary_does_not_stand_when_it_cannot_be_made_again(world, monkeypatch, capsys):
+    store, library = world
+    save(signed_in(world, "reviewer@example.org"))
+    the_lists(signed_in(world, "reviewer@example.org"))
+    with store.engine.begin() as db:
+        db.execute(
+            text("UPDATE kept_summary SET code = 'old', body = replace(body, 'In review', 'Approved')")
+        )
+    monkeypatch.setenv("ALVARY_REVIEW_WARM_SECONDS", "30")
+    real = library.reading
+    monkeypatch.setattr(library, "reading", lambda act_id: (_ for _ in ()).throw(RuntimeError("store away")))
+    with client(world) as browser:
+        assert "Summaries not built at start (RuntimeError: store away)" in capsys.readouterr().out
+        monkeypatch.setattr(library, "reading", real)
+        assert browser.post("/auth/dev", json={"email": "reviewer@example.org"}).status_code == 200
+        assert browser.get("/api/documents").json()["documents"][0]["status"] == "In review"
+
+
+def test_the_lists_are_made_when_summaries_can_be_neither_read_nor_kept(world, monkeypatch):
+    store, _ = world
+    save(signed_in(world, "reviewer@example.org"))
+    for name in ("kept_summaries", "keep_summaries"):
+        monkeypatch.setattr(store, name, lambda *_: (_ for _ in ()).throw(RuntimeError("no table")))
+    assert the_lists(signed_in(world, "reviewer@example.org"))[0][0]["checked"] == 1
 
 
 def test_a_failed_warm_up_never_stops_a_copy_from_starting(world, monkeypatch, capsys):
@@ -3097,3 +3186,13 @@ def test_restore_retires_review_access_even_after_operator_returns(world, monkey
     store.reactivate(email)
     assert old.get(f"/api/documents/{ACT}").status_code == 401
     assert signed_in(world, email).get(f"/api/documents/{ACT}").is_success
+
+
+def test_a_change_to_the_publishers_rights_raises_their_version():
+    """An older copy knows by PUBLISHER_RIGHTS that a newer one gave them. Changed a list? Raise the version
+    in workbench/store.py by one, and put both here."""
+    lists = "|".join([*review_store.PUBLISHER_READS, "", *review_store.PUBLISHER_WRITES])
+    assert (review_store.PUBLISHER_RIGHTS, hashlib.sha256(lists.encode()).hexdigest()[:12]) == (
+        1,
+        "9ff681c9e82a",
+    )

@@ -71,6 +71,9 @@ class _MiniLibrary:
     def manifest_for(self, act_id: str) -> dict:
         return self._manifest
 
+    def staging_for(self, act_id: str) -> Path:
+        return Path("no-such-folder")
+
     def provenance(self, act_id: str) -> dict:
         return {
             "url": self._docs[act_id].get("url") or "https://www.minijust.gov.rw/gazette.pdf",

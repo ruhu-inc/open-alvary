@@ -67,6 +67,8 @@ structure rules for the document's jurisdiction and type (RULES):
                      before the next number ("Interpretation 1. In these …") and running heads are reported
   ng-guidance-1      Nigerian regulators' guidelines and circulars: read as ng-subsidiary-1, versioned
                      apart because guidance is not legislation
+  ng-guidance-2      ng-guidance-1 with a number printed against its heading read too ("5.1.Power
+                     Projects"); no document is read by it yet (see NG_GUIDANCE_2)
   ng-colonial-1      Nigeria's colonial and regional legislation of 1908–1964 the bound volumes hold (a
                      Region's Laws, Ordinances, Proclamations, and the legal notices, bye-laws,
                      instruments and declarations made under them): ng-subsidiary-1, with the long title
@@ -253,6 +255,13 @@ MZ_LAW = "mz-lei-1"
 CV_LAW = "cv-lei-1"
 NG_SUBSIDIARY = "ng-subsidiary-1"
 NG_GUIDANCE = "ng-guidance-1"
+# Nigeria's guidance with the numbers printed against their heading read too, "5.1.Power Projects" (2026-12-30). No
+# (jurisdiction, type) in RULES names it yet: ng-guidance-1 reads every guideline and circular as it did, and its
+# approvals stand, until the owner decides the cutover (G1).
+NG_GUIDANCE_2 = "ng-guidance-2"
+# The earlier rules a new reading only adds to. An approval made under them covers a text the new rules read exactly
+# alike, node for node, so a cutover asks again only for the documents it reads differently (2026-12-30).
+ADDS_TO = {NG_GUIDANCE_2: frozenset({NG_GUIDANCE})}
 JUDGMENT = "judgment-paragraphs-1"
 JUDGMENT_TYPES = {"judgment", "ruling"}
 # Nigeria's instruments made under an Act (statutory instruments, a regulator's orders, rules of court and
@@ -515,6 +524,8 @@ class Drafting:
     # Decimal numbers open provisions nested by their number, "19.6.1" within "19.6", each cited by its
     # own number (DECIMAL).
     decimal: bool = False
+    # Such a number opens its provision printed against its heading too, "5.1.Power Projects" (DECIMAL_UNSPACED).
+    decimal_unspaced: bool = False
     # Parts whose provisions restart their numbering, so that the part qualifies them: a rules of court's
     # Orders ("ORDER 5", order_5__sec_1).
     restarting: re.Pattern | None = None
@@ -864,6 +875,10 @@ INSTRUMENT_SECTION = SECTION
 # A decimal number, "19.1.", "6.2", "4.2.1.—General": the provision it opens is within the one its number
 # extends.
 DECIMAL = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){1,5})\.?(?=\s|$|[—–])")
+# ng-guidance-2's: those, and a number printed against its heading, "5.1.Power Projects", "5.Eligibility Criteria".
+# The number keeps its period and the word its capital, so a figure ("2.5.m") or a lettered one ("1.2.A") is none.
+DECIMAL_UNSPACED = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){1,5})(?:\.?(?=\s|$|[—–])|\.(?=[A-Z][a-z]))")
+SECTION_UNSPACED = re.compile(SECTION.pattern.replace(r"[—–-])\s*", r"[—–-]|[A-Z][a-z])\s*", 1))
 # A decimal provision's first item, printed after its number in the same unit: "4.2.1.6.—(a) …".
 DECIMAL_ITEM = re.compile(r"\s*[—–-]?\s*(\((?:[a-z]{1,2}|\d{1,3})\))(?=\s)")
 # A margin note the reading kept in a provision's words, before its number ("Interpretation 1. In these …", "Records.
@@ -951,6 +966,7 @@ NG_INSTRUMENT = Drafting(
     margin_words=True,
     schedule_titles_inline=True,
 )
+NG_GUIDANCE_2_DRAFTING = replace(NG_INSTRUMENT, section=SECTION_UNSPACED, decimal_unspaced=True)
 # Uganda's statutory instruments (ug-instrument-1). The title is printed above the arrangement and again over the
 # preamble, in capitals or not: "THE … REGULATIONS, 2003." then "The … Regulations, 2003."
 UG_INSTRUMENT_TITLE = re.compile(
@@ -1271,6 +1287,7 @@ DRAFTING = {
     GH_GUIDANCE: GH_GUIDANCE_DRAFTING,
     NG_SUBSIDIARY: NG_INSTRUMENT,
     NG_GUIDANCE: NG_INSTRUMENT,
+    NG_GUIDANCE_2: NG_GUIDANCE_2_DRAFTING,
     NG_COLONIAL: NG_COLONIAL_DRAFTING,
 }
 
@@ -1340,6 +1357,15 @@ class Structure:
     @property
     def structure_hash(self) -> str:
         return hashlib.sha256(canonical_json(self.canonical()).encode()).hexdigest()
+
+
+def approval_covers(bound: tuple, made: tuple) -> bool:
+    """Whether what an approval bound (its text's and structure's hashes, serialization profile and rules)
+    is what is made of the document now. The rules may have moved on to ones that only add to those approved
+    (ADDS_TO); the text and the structure must still be the same, byte for byte."""
+    *was, approved_by = bound
+    *now, rules_id = made
+    return was == now and (approved_by == rules_id or approved_by in ADDS_TO.get(rules_id, ()))
 
 
 def rules_key(document: dict) -> tuple[str, str]:
@@ -2252,7 +2278,9 @@ class ActBuilder(Builder):
 
     def decimal(self, text: str) -> re.Match | None:
         """A decimal provision's number ("19.6.1."), where the family numbers so."""
-        return DECIMAL.match(text) if self.drafting.decimal else None
+        if not self.drafting.decimal:
+            return None
+        return (DECIMAL_UNSPACED if self.drafting.decimal_unspaced else DECIMAL).match(text)
 
     def numbered_heading(self, text: str) -> bool:
         """Whether a heading prints the number of a provision or of an item within one ("(d)")."""

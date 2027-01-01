@@ -1805,7 +1805,8 @@ def document_title(entry: dict, language: str, lines: dict, values: dict, nodes:
         elif not rw_gazette.is_title(title) and values.get("identity.title"):
             return values["identity.title"]
     treaty = values.get("identity.family") == "treaty"
-    return rw_gazette.cited_title(title, rw_gazette.names_in(list(nodes), language), language, treaty)
+    own = list(nodes)
+    return rw_gazette.cited_title(title, rw_gazette.names_in(own, language), language, treaty, own)
 
 
 def contents_before_first(streams: dict[str, list[dict]], found: list[dict]) -> None:
@@ -1850,7 +1851,8 @@ def annex_title(annex: dict, language: str, nodes: list[dict], kind: str | None)
     instrument's title is cited (a treaty's in English in title case), with the names its text writes."""
     heading = annex["headings"].get(language) or rw_gazette.shortened(annex["title"], 200)
     treaty = rw_gazette.FAMILY.get(kind or "") == "treaty"
-    cited = rw_gazette.cited_title(heading, rw_gazette.names_in(list(nodes), language), language, treaty)
+    own = list(nodes)
+    cited = rw_gazette.cited_title(heading, rw_gazette.names_in(own, language), language, treaty, own)
     # "ANNEX I:" is no "Annex i:": the numeral of an annex keeps its capitals (cited_title keeps two or more).
     cited = re.sub(
         r"(?i)^((?:annex(?:e|ure)?|appendix|schedule|umugereka)\s+)([ivxlc]{1,6})\b",

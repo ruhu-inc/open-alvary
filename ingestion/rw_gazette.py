@@ -115,7 +115,7 @@ from schema.jurisdictions import registry
 # with its contents in three languages), opens the instrument its next page goes on with (title_at_foot): the
 # Kinyarwanda of Law n° 30/2005 (Official Gazette no Special bis of 31.12.2005, pages 1-8), printed whole before the
 # English and the French, reached no document. A year alone on a title's last line is the title's.
-PIPELINE = "2026-12-27.1"
+PIPELINE = "2026-12-30.1"
 LANGUAGES = ("rw", "en", "fr")
 
 # Running headers and page numbers: printed on every page, not part of any instrument.
@@ -2813,10 +2813,112 @@ def names_in(nodes: list[dict], language: str = "en") -> dict[str, str]:
     return names
 
 
-def cited_title(printed: str, names: dict[str, str], language: str, treaty: bool = False) -> str:
+# A currency's code beside its amount, "(SDR 47,900,000)", "(USD4,045,000)", "(68.900.000 DTS)": sentence
+# case wrote "sdr" and "dts" (2026-12-30: two of 20 approved titles). Codes the Gazette prints, no other word.
+_CURRENCY = "USD|EUR|GBP|JPY|CNY|RMB|KRW|CHF|SAR|KWD|AED|XOF|XAF|SDR|DTS|RWF|FRW|UA|UC"
+_AMOUNT_CODE = re.compile(
+    rf"(?<![^\W_])(?:{_CURRENCY})(?=\s?\d)|(?:(?<=\d)|(?<=\d\s))(?:{_CURRENCY})(?![^\W_])", re.I
+)
+# The number of a loan or credit, "4674-RW".
+_LETTERED_NUMBER = re.compile(r"(?<![\w/-])\d{3,}-[A-Z]{2,3}(?![\w-])")
+
+# French capitals are printed without their accents ("ACCORD DE PRET SIGNE A KIGALI"). These words of a title
+# exist in French only with them, so they are written so wherever the law's own text does not print them.
+_ACCENTED = {
+    word.translate(str.maketrans("àâçéèêëîïôûùü", "aaceeeeiiouuu")): word
+    for word in (
+        "décret présidentiel présidentielle ministériel ministérielle arrêté arrêtés complétant créant création "
+        "république général générale généraux générales intérieur extérieur sécurité société sociétés propriété "
+        "développement économique économiques coopération fédération européen européenne américain américains "
+        "crédit prêt prêts février août décembre spécial spéciaux spéciale spéciales élection élections électoral "
+        "électorale éducation énergie électricité santé vétérinaire pénal pénale procédure procédures judiciaire "
+        "organisation légal légale législation règlement règlements réglementation intérêt intérêts bénéfice "
+        "bénéfices impôt impôts douanière frontière frontières forêt forêts étranger étrangers étrangère "
+        "étrangères département municipalité région régional régionale régionaux mémorandum médical médicale "
+        "prévention répression réserve résolution révision véhicule véhicules télécommunications école écoles "
+        "élèves étude études évaluation établissement établissements équipement matière matières période "
+        "déterminant définissant établissant régissant être même modalités qualité activité activités autorité autorités "
+        "collectivités identité indemnité indemnités université universités agréé agréés mines minières"
+    ).split()
+    if not word.isascii()
+}
+
+
+def _bare(word: str) -> str:
+    """A word in lower case without its accents: "Signé" is "signe"."""
+    split = unicodedata.normalize("NFD", _APOSTROPHE.sub("'", word.lower()))
+    return "".join(c for c in split if not unicodedata.combining(c))
+
+
+def _spellings(
+    nodes: list[dict],
+) -> tuple[dict[str, set[str]], dict[tuple[str, str, str], list[tuple[str, ...]]]]:
+    """How a version's sentences spell their words: each word by itself, and each run of three."""
+    words: dict[str, set[str]] = {}
+    runs: dict[tuple[str, str, str], list[tuple[str, ...]]] = {}
+    for node in nodes:
+        if node.get("kind") not in ("paragraph", "list_item") or not node.get("text"):
+            continue
+        said = [t.group(0) for t in _NAME_TOKEN.finditer(node["text"])]
+        if not said or sum(w.isupper() for w in said) > 0.4 * len(said):
+            continue  # printed in capitals, as the title is
+        for word in said:
+            if not (len(word) > 1 and word.isupper()):
+                words.setdefault(_bare(word), set()).add(word.lower())
+        for three in zip(said, said[1:], said[2:], strict=False):
+            runs.setdefault(tuple(map(_bare, three)), []).append(three)
+    return words, runs
+
+
+def as_text_spells(title: str, nodes: list[dict], language: str) -> str:
+    """A title lowered from capitals, spelled as its own text spells the same words. A French word printed
+    without its accents takes those its text prints: in the same three words where they are there ("signé à
+    Kigali" for "signe a Kigali"), else where the text spells the word one way only, else as French does
+    where it has one spelling (_ACCENTED). A word that could be two ("a", "à") is left where the text does not say. In every language a
+    lone numeral or a word after a dash takes its capital from the same three words: "Gasenyi I - Nemba"."""
+    words, runs = _spellings(list(nodes))
+    tokens = list(_NAME_TOKEN.finditer(title))
+    keys = [_bare(t.group(0)) for t in tokens]
+    out, end = [], 0
+    for k, token in enumerate(tokens):
+        word = token.group(0)
+        seen = {
+            three[k - start]
+            for start in range(max(0, k - 2), k + 1)
+            for three in runs.get(tuple(keys[start : start + 3]), ())
+            if not (len(three[k - start]) > 1 and three[k - start].isupper())
+        }
+        spelled = word
+        if language == "fr" and word.isascii():
+            lowered = {w.lower() for w in seen} or words.get(keys[k], set())
+            if len(lowered) == 1 and not next(iter(lowered)).isascii():
+                spelled = next(iter(lowered))
+            else:  # not in the text, misprinted there without them too, or spelled there more than one way
+                spelled = "-".join(_ACCENTED.get(part, part) for part in word.lower().split("-"))
+            spelled = _APOSTROPHE.sub("'", spelled)
+            if len(spelled) == len(word) and _bare(spelled) == keys[k] and "'" not in spelled:
+                spelled = "".join(c.upper() if w.isupper() else c for c, w in zip(spelled, word, strict=True))
+            else:
+                spelled = word
+        dashed = bool(re.search(r"[–—-]\s*$", title[end : token.start()])) and k > 0
+        if len(seen) == 1 and (dashed or word == "i"):
+            written = next(iter(seen))
+            if written[:1].isupper():
+                spelled = spelled[:1].upper() + spelled[1:]
+        if word.isupper() and len(word) > 1 and len(seen) == 1:  # "Nairobi (KENYA)" is no acronym
+            spelled = next(iter(seen))
+        out += [title[end : token.start()], spelled]
+        end = token.end()
+    return "".join(out) + title[end:]
+
+
+def cited_title(
+    printed: str, names: dict[str, str], language: str, treaty: bool = False, nodes: list[dict] = ()
+) -> str:
     """A title as it is cited, from the title as printed and the names its text writes (names_in): a
     treaty in English in title case; otherwise sentence case, its names, acronyms, Roman numerals and,
-    in English, months written as the text and the language write them."""
+    in English, months written as the text and the language write them. With the text's own `nodes`, its
+    words are spelled as the text spells them (as_text_spells)."""
     printed = clean_title(printed)
     if not printed:
         return printed
@@ -2838,7 +2940,7 @@ def cited_title(printed: str, names: dict[str, str], language: str, treaty: bool
             if written.isupper():
                 title = _named(key).sub(lambda _, w=written: w, title)
         return title
-    title = sentence_case(printed)
+    title = as_text_spells(sentence_case(printed), nodes, language)
     folded = _APOSTROPHE.sub("'", title.lower())
     for key in sorted((k for k in names if _APOSTROPHE.sub("'", k) in folded), key=len, reverse=True):
         if key in ("bis", "ter"):
@@ -2857,6 +2959,9 @@ def cited_title(printed: str, names: dict[str, str], language: str, treaty: bool
     }
     for word in sorted(numerals):
         title = re.sub(rf"(?<!\w){word}(?!\w)", word, title, flags=re.I)
+    title = _AMOUNT_CODE.sub(lambda m: m.group(0).upper(), title)
+    for number in _LETTERED_NUMBER.findall(printed):
+        title = title.replace(number.lower(), number)
     return title[:1].upper() + title[1:]
 
 
@@ -3763,9 +3868,9 @@ def suggest(versions: dict[str, list[dict]], entry: dict, issue: dict) -> tuple[
         # Cited with the names its text writes, a treaty in English in title case; the full title as
         # printed (2026-11-16: every word but the first was lowered, names included).
         language = "en" if "en" in entry["versions"] else next(iter(entry["versions"]))
-        names = names_in(versions_nodes(versions.get(language, []), language), language)
+        own = versions_nodes(versions.get(language, []), language)
         treaty = values["identity.family"] == "treaty"
-        values["identity.title"] = cited_title(title, names, language, treaty)
+        values["identity.title"] = cited_title(title, names_in(own, language), language, treaty, own)
         values["identity.citation"] = values["identity.title"]
         values["identity.full_title"] = clean_title(title)
         for key in ("identity.title", "identity.full_title", "identity.citation"):

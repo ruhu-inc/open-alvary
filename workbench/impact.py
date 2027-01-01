@@ -190,9 +190,12 @@ KEY_COLUMNS = {
     # A court's ID is held here too, and is in no collection: the gate counts only what the current copy holds.
     "identity_revision": (identity_revision, ("one", "other")),
 }
-# Tables that hold document keys only as a copy of the manifests, rebuilt from them at each start: a switch
-# changes them by design, and they guard their own removals (workbench.inventory, AR23). Never read here.
-MIRRORS = {"inventory_document": "the verified inventory: the manifests' documents, by generation"}
+# Tables that hold document keys only as a copy, made again from what they copy: a switch changes them by design,
+# and the inventory guards its own removals (workbench.inventory, AR23). Never read here.
+MIRRORS = {
+    "inventory_document": "the verified inventory: the manifests' documents, by generation",
+    "kept_summary": "each worked-on document's summary, from its review (workbench.kept_summaries)",
+}
 KEYS_IN_JSON = {
     "legal_event_revision": (legal_event_revision, "event", ("affected_work", "asserting_work")),
     "citation_revision": (citation_revision, "citation", ("cited_work",)),
