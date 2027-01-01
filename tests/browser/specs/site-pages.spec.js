@@ -115,6 +115,21 @@ test("a change to part of an article is marked on the article as a change to tha
   await expect(page.locator("#article-3 .change-mark")).toHaveAttribute("title", "Substituted by An invented Law 2100");
 });
 
+test("the amending law's words open under the change they make, line by line, and only where recorded", async ({ page }) => {
+  const words = "3. Article 2 is replaced—\n\n“Article 2: The levy is payable yearly.”";
+  const said = { event_id: "e1", effect: "substituted", affected: "art. 2", affected_locators: ["art_2"], precision: "unknown", texts: [], amending_citation: "An invented Law 2099", amending_words: words };
+  const silent = { ...said, event_id: "e2", affected: "art. 3", affected_locators: ["art_3"], amending_words: undefined };
+  await changed(page, "**/site/v1/sources/rw-law-000-2099", (body) => ({ ...body, changes_summary: { total: 2, not_in_text: 2 } }));
+  await page.route("**/site/v1/sources/rw-law-000-2099/legal-changes*", (route) => route.fulfill({ json: { total: 2, items: [said, silent] } }));
+  await page.goto("/sources/rw-law-000-2099");
+  const section = page.locator("#law-changes");
+  await expect(section.locator("details blockquote")).toBeHidden();
+  await section.locator("summary").click(); // one only: nothing is offered where no words were recorded
+  await expect(section.locator("details blockquote")).toBeVisible();
+  expect(await section.locator("details blockquote").textContent()).toBe(words);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});
+
 test("change markers and table match the edition, language and bytes together", async ({ page }) => {
   const path = "/site/v1/sources/rw-law-000-2099";
   const { text } = await (await page.request.get(path + "/text")).json();
@@ -392,4 +407,66 @@ test("the API reference shows how far each route and tool is supported", async (
   const row = page.getByRole("row", { name: /Get a proposition's authority in a court/ });
   await expect(row.getByRole("cell", { name: "Preview", exact: true })).toBeVisible();
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/support-overview.png`, fullPage: true });
+});
+
+test.describe("later changes to words this Act put into another law", () => {
+  const ACT = "rw-law-000-2099";
+  const change = (id, more) => ({
+    event_id: id, relation: "on_words_put_in", effect: "words_amended", affected: "s. 38", precision: "day",
+    effective_from: "2099-02-06", texts: [], amending_citation: "Example Levies (Amendment) Act, 2099",
+    amending_provision: "s. 7", amended_law: "The Example Levies Act, Cap. 12", put_in_by_provision: "art. 2",
+    put_in_by_locator: "art_2", amending_words: "7. Section 38 is amended by inserting “serious”.", ...more,
+  });
+  const ITEMS = [
+    change("e1"),
+    change("e2", { effect: "substituted", affected: "s. 39A(2)", amending_provision: "s. 11", put_in_by_provision: "art. 3", put_in_by_locator: "art_3" }),
+    change("e3", { effect: "inserted", affected: "s. 39A", inserted: ["s. 39A(2a)"], amending_provision: "s. 11", put_in_by_provision: "art. 3", put_in_by_locator: "art_3", amending_words: undefined }),
+  ];
+  const open = async (page, items) => {
+    await changed(page, `**/site/v1/sources/${ACT}`, (body) => ({ ...body, year: 2098, changes_to_words_put_in: items.length }));
+    await page.route(`**/site/v1/sources/${ACT}/legal-changes*`, (route) => route.fulfill({ json: { source_id: ACT, total: items.length, total_direct: items.filter((i) => i.relation === "direct").length, items, version_summaries: [] } }));
+    await page.goto(`/sources/${ACT}`);
+    return page.locator("#later-changes");
+  };
+  const wider = (page) => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+
+  test("are told of the other law, never of this Act's own sections @smoke", async ({ page }) => {
+    const section = await open(page, ITEMS);
+    await expect(section.getByRole("heading")).toHaveText("Later changes to words this Act put into the main law");
+    await expect(section).toContainText("not to this Act. This Act's own text stays as published.");
+    await expect(section.getByRole("row", { name: /s\. 38 art\. 2/ })).toContainText("Words amended by s. 7");
+    await expect(section.getByRole("row", { name: /s\. 39A\(2\) art\. 3/ })).toContainText("Replaced by s. 11");
+    await expect(section).toContainText("New subsection (2a) inserted by s. 11");
+    await expect(section).toContainText("The main law, the Example Levies Act, Cap. 12, is not yet in OpenAlvary.");
+    await expect(page.locator("#law-changes")).toHaveCount(0); // this Act's own words did not change
+    await expect(page.locator(".changes-banner")).toContainText("As published in 2098. A later law changed some of the words this Act put into the main law.");
+    await expect(page.locator("#article-2 .change-mark")).toHaveAccessibleName(/^Later changed in the main law: s\. 38: words amended by/);
+    if (process.env.SHOT) { await section.screenshot({ path: process.env.SHOT + "-later.png" }); await page.screenshot({ path: process.env.SHOT + "-page.png" }); }
+  });
+
+  test("are reached and read by keyboard, and link the main law once it is public", async ({ page }) => {
+    const section = await open(page, ITEMS.map((i) => ({ ...i, amended_work_id: "ng-foi-act-2011" })));
+    await page.locator("#article-2 .change-mark").focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/#later-changes$/);
+    await section.locator("summary").first().focus();
+    await page.keyboard.press("Enter");
+    await expect(section.locator("blockquote").first()).toBeVisible();
+    await expect(section.getByRole("link", { name: "Example Levies Act, Cap. 12" })).toHaveAttribute("href", "/sources/ng-foi-act-2011");
+    const found = await new AxeBuilder({ page }).include("#later-changes").analyze();
+    expect(found.violations).toEqual([]);
+  });
+
+  test("fit a phone, fifty of them, beside changes to the Act's own words", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const own = { ...change("own"), relation: "direct", affected: "art. 2", affected_locators: ["art_2"] };
+    const section = await open(page, [own, ...Array.from({ length: 50 }, (_, i) => change("n" + i, { affected: `s. ${i + 1}` }))]);
+    await expect(section.locator("tbody tr:not(.law-changes-group):not(.law-changes-words)")).toHaveCount(10);
+    if (process.env.SHOT) await section.screenshot({ path: process.env.SHOT + "-later-phone.png" });
+    await section.getByRole("button", { name: "Show all 50" }).click();
+    await expect(section.locator("tbody tr:not(.law-changes-group):not(.law-changes-words)")).toHaveCount(50);
+    await expect(page.locator("#law-changes tbody tr:not(.law-changes-group):not(.law-changes-words)")).toHaveCount(1);
+    await expect(page.locator("#article-2 .change-mark")).toHaveCount(2);
+    expect(await wider(page)).toBeLessThanOrEqual(0);
+  });
 });

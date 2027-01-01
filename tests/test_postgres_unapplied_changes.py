@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from test_dated_reading import Every
 from test_postgres import migrate
 from test_postgres import pg_engine as pg_engine
@@ -485,3 +486,42 @@ def test_an_answer_kept_only_by_hash_is_not_checked_and_an_answer_never_crosses_
     grant_by_name(store, other.id)
     assert client.get(f"/versions/{version.id}/text").headers.get("x-unapplied-changes") == "1"
     assert client.get(f"/versions/{other.id}/text").headers.get("x-unapplied-changes") == "2"
+
+
+def test_the_amending_words_are_given_with_the_change_and_a_page_ends_before_they_overfill_it(
+    store, tmp_path
+):
+    """The words stand under the law they change, whether or not the amending law has a record here."""
+    publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    words = "3. Section 2 is substituted—\n\n“2. The levy is payable yearly.”"
+    short = [change("substituted", amending_words=words), change("repealed", ("sec_3",), "2023-09-01")]
+    record(store, *short)
+    client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    first, second = client.get(f"/sources/{WORK}/legal-changes").json()["items"]
+    assert first["amending_words"] == words and first["amending_work_id"] is None
+    assert "amending_words" not in second  # none recorded, none invented
+
+    long = [change("substituted", date_from=f"2025-0{n}-01", amending_words="w" * 15_000) for n in (1, 2, 3)]
+    record(store, *short, *long)  # a run publishes the whole set
+    seen, cursor, pages = [], None, 0
+    while True:
+        params = {"cursor": cursor} if cursor else {}
+        page = client.get(f"/sources/{WORK}/legal-changes", params=params).json()
+        assert sum(len(c.get("amending_words", "")) for c in page["items"]) <= 20_000
+        seen, cursor, pages = [*seen, *(c["event_id"] for c in page["items"])], page["next_cursor"], pages + 1
+        if not cursor:
+            break
+    assert pages == 3 and len(seen) == len(set(seen)) == 5  # every change once, none dropped
+
+
+def test_the_words_go_when_the_changed_law_s_text_is_no_longer_published(store, tmp_path):
+    publish_act(store, UNITS, effective_from=date(2023, 6, 12))
+    record(store, change("substituted", amending_words="The levy is payable yearly."))
+    client = TestClient(create_v1_app(store, tmp_path, lambda: []))
+    assert client.get(f"/sources/{WORK}/legal-changes").json()["items"][0]["amending_words"]
+    with store.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE rights SET payload = jsonb_set(payload::jsonb, '{approved_versions}', '[]')::json")
+        )
+    answer = client.get(f"/sources/{WORK}/legal-changes")
+    assert "payable yearly" not in answer.text

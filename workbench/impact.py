@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
-from workbench import content
+from workbench import content, law_links
 from workbench.review import Review
 from workbench.store import (
     approval,
@@ -50,6 +50,7 @@ from workbench.store import (
     identity_revision,
     inclusion_decision,
     instruction_revision,
+    law_link_revision,
     legal_event_revision,
     page_revision,
     proposition_revision,
@@ -169,6 +170,8 @@ KEY_COLUMNS = {
     "source_manifest": (source_manifest, ("act_id",)),
     "legal_event_revision": (legal_event_revision, ("work", "act_id")),
     "inclusion_decision": (inclusion_decision, ("work", "document_id")),
+    # Its target is a law's work for a match, and another name for a join, which no collection holds.
+    "law_link_revision": (law_link_revision, ("act_id",)),
     "instruction_revision": (instruction_revision, ("work", "act_id", "target_work")),
     "citation_revision": (citation_revision, ("work", "act_id")),
     "finding_revision": (finding_revision, ("work", "act_id")),
@@ -259,6 +262,7 @@ def events_losing_provisions(store, current: content.Library, new: content.Libra
     for row in store.legal_event_revisions():
         if row["event_id"] not in heads or row["revision"] > heads[row["event_id"]]["revision"]:
             heads[row["event_id"]] = row
+    heads = law_links.apply(heads, law_links.heads(store.law_link_revisions()))
     by_work: dict[str, list[str]] = {}
     for listed in new.documents():
         by_work.setdefault(listed.get("work") or listed["id"], []).append(listed["id"])

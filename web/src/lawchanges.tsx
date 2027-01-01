@@ -3,7 +3,7 @@
 // force may have sections a later law substituted, repealed or amended: the text here is the law as
 // published, so a reader is told which parts may not read as the law now does. The same rows the API and
 // MCP serve (GET /site/v1/sources/{id}/legal-changes).
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { anchorForLocator, type TextVersion } from "./published-text";
 import type { Source } from "./site";
 
@@ -28,6 +28,13 @@ export type LegalChange = {
   texts: ChangeInText[];
   evidence_url?: string | null;
   note?: string | null;
+  amending_words?: string | null;
+  // "on_words_put_in": another law changed, in words this record had put there. Its own text did not.
+  relation?: "direct" | "on_words_put_in";
+  amended_law?: string | null;
+  amended_work_id?: string | null;
+  put_in_by_provision?: string | null;
+  put_in_by_locator?: string | null;
   superseded_by?: string | null;
 };
 type Edition = Pick<TextVersion, "id" | "language" | "content_hash">;
@@ -35,6 +42,7 @@ type EditionKey = Omit<ChangeInText, "in_this_text">;
 export type LegalChangePage = {
   source_id: string;
   total: number;
+  total_direct?: number;
   items: LegalChange[];
   // Every current change counted once by what an edition includes, those past the first hundred too.
   version_summaries?: (EditionKey & Counts & Bounded)[];
@@ -96,7 +104,13 @@ function answer(c: LegalChange, version?: Edition): ChangeInText["in_this_text"]
   return selected(c.texts, version)?.in_this_text ?? "unknown";
 }
 
-const live = (page?: LegalChangePage) => (page?.items ?? []).filter((c) => !c.superseded_by);
+const away = (c: LegalChange) => c.relation === "on_words_put_in";
+const live = (page?: LegalChangePage) => (page?.items ?? []).filter((c) => !c.superseded_by && !away(c));
+/** The later changes to words this record put into another law: kept apart, for its own text stands. */
+const putIn = (page?: LegalChangePage) => (page?.items ?? []).filter((c) => !c.superseded_by && away(c));
+/** How many changes to the record's own words there are, and how many of them the page lists. */
+const own = (page: LegalChangePage) => page.total_direct ?? page.total;
+const ownListed = (page: LegalChangePage) => page.items.filter((c) => !away(c)).length;
 
 /** "2 not included, 1 included in part and 3 not checked", or "" when there are none. */
 function gaps(counts: Counts) {
@@ -194,7 +208,7 @@ export function ChangesBanner({
 
 function Missing({ changes, version }: { changes?: LegalChangePage; version: Edition }) {
   const items = live(changes);
-  const complete = changes && changes.items.length === changes.total;
+  const complete = changes && ownListed(changes) === own(changes);
   // The server's count covers every current change; the list alone does only when it is whole.
   const summary = selected(changes?.version_summaries ?? [], version);
   const counts =
@@ -230,7 +244,7 @@ export function LawChanges({ changes, version }: { changes: LegalChangePage; ver
   }, [items, filter]);
   const visible = all ? shown : shown.slice(0, SHOWN);
   // A warning's cause may lie past the first hundred (AR06): say so beside the list, and where it is.
-  const unlisted = changes.total - changes.items.length;
+  const unlisted = own(changes) - ownListed(changes);
   const counts = version && selected(changes.version_summaries ?? [], version);
   const listed = version && counted(items, version);
   const hidden =
@@ -282,7 +296,8 @@ export function LawChanges({ changes, version }: { changes: LegalChangePage; ver
               </th>
             </tr>
             {rows.map((c) => (
-              <tr key={c.event_id}>
+              <Fragment key={c.event_id}>
+              <tr className={c.amending_words ? "law-changes-worded" : undefined}>
                 <td>
                   {c.effect === "inserted"
                     ? `${(c.inserted ?? []).join(", ")} (after ${c.affected})`
@@ -305,6 +320,20 @@ export function LawChanges({ changes, version }: { changes: LegalChangePage; ver
                 <td>{when(c)}</td>
                 <td>{IN_TEXT[answer(c, version)]}</td>
               </tr>
+              {c.amending_words ? (
+                <tr className="law-changes-words">
+                  <td colSpan={4}>
+                    <details>
+                      <summary>
+                        Read the amending words
+                        <span className="visually-hidden"> for {c.effect === "inserted" ? (c.inserted ?? []).join(", ") : c.affected}</span>
+                      </summary>
+                      <blockquote>{c.amending_words}</blockquote>
+                    </details>
+                  </td>
+                </tr>
+              ) : null}
+              </Fragment>
             ))}
           </tbody>
         ))}
@@ -316,7 +345,7 @@ export function LawChanges({ changes, version }: { changes: LegalChangePage; ver
       ) : null}
       {unlisted > 0 ? (
         <p className="law-changes-more">
-          This page lists the newest {changes.items.length}. {unlisted} more {unlisted === 1 ? "is" : "are"} recorded
+          This page lists the newest {ownListed(changes)}. {unlisted} more {unlisted === 1 ? "is" : "are"} recorded
           {hidden > 0
             ? `, and ${hidden === 1 ? "one of them is a change" : `${hidden} of them are changes`} this text does not include or may not`
             : ""}
@@ -325,6 +354,153 @@ export function LawChanges({ changes, version }: { changes: LegalChangePage; ver
       ) : null}
     </section>
   );
+}
+
+/** Above the text of an Act that put words into another law, where a later Act changed them there. */
+export function PutInBanner({ source, changes }: { source: Source; changes?: LegalChangePage }) {
+  if (!putIn(changes).length) return null;
+  return (
+    <p className="changes-banner" role="note">
+      <strong>As published{source.year ? ` in ${source.year}` : ""}.</strong> A later law changed some of the
+      words this Act put into {laws(putIn(changes)).length > 1 ? "other laws" : "the main law"}. See{" "}
+      <a href="#later-changes">Later changes</a>.
+    </p>
+  );
+}
+
+const laws = (items: LegalChange[]) => [...new Map(items.map((c) => [c.amended_law ?? "", c])).values()];
+
+const LATER: Record<LegalChange["effect"], string> = {
+  substituted: "Replaced",
+  inserted: "Inserted",
+  repealed: "Repealed",
+  words_amended: "Words amended",
+  renumbered: "Renumbered",
+};
+
+/** "s. 39A(2a)" as the sentence names it: "New subsection (2a)", else "New s. 39C". */
+function fresh(c: LegalChange) {
+  const names = c.inserted ?? [];
+  const parts = names.map((n) => (n.startsWith(c.affected + "(") ? n.slice(c.affected.length) : ""));
+  return names.length && parts.every((p) => /^\([^()]+\)$/.test(p))
+    ? `New ${parts.length > 1 ? "subsections" : "subsection"} ${parts.join(", ")}`
+    : `New ${names.join(", ")}`;
+}
+
+/** What later laws did, in another law, to the words this Act put there. Never said of this Act's text. */
+export function LaterChanges({ changes }: { changes: LegalChangePage }) {
+  const [all, setAll] = useState(false);
+  const items = putIn(changes);
+  if (!items.length) return null;
+  const amended = laws(items);
+  const one = amended.length === 1;
+  const main = one ? "the main law" : "other laws";
+  const groups: [string, LegalChange[]][] = [];
+  for (const c of all ? items : items.slice(0, SHOWN)) {
+    const day = when(c);
+    const by = `${c.amending_citation || "Law not named"}, ${day[0].toLowerCase()}${day.slice(1)}`;
+    const group = groups.find(([name]) => name === by);
+    if (group) group[1].push(c);
+    else groups.push([by, [c]]);
+  }
+  return (
+    <section className="law-changes later-changes" id="later-changes" aria-labelledby="later-changes-h">
+      <h2 id="later-changes-h">Later changes to words this Act put into {main}</h2>
+      <p className="law-changes-intro">
+        These changes were made to {main}, not to this Act. This Act's own text stays as published.
+      </p>
+      <table className="law-changes-table">
+        <thead>
+          <tr>
+            <th scope="col">{one ? "In the main law" : "In the other law"}</th>
+            <th scope="col">Put there by this Act</th>
+            <th scope="col">What happened</th>
+          </tr>
+        </thead>
+        {groups.map(([by, rows]) => (
+          <tbody key={by}>
+            <tr className="law-changes-group">
+              <th scope="rowgroup" colSpan={3}>{by}</th>
+            </tr>
+            {rows.map((c) => (
+              <Fragment key={c.event_id}>
+                <tr className={c.amending_words ? "law-changes-worded" : undefined}>
+                  <td data-label={one ? "In the main law" : "In the other law"}>
+                    {c.affected === "whole" ? "The whole law" : c.affected}
+                    {one ? "" : ` of the ${c.amended_law ?? "other law"}`}
+                  </td>
+                  <td data-label="Put there by this Act">
+                    {c.put_in_by_locator ? (
+                      <a href={"#" + anchorForLocator(c.put_in_by_locator.split("__")[0])}>{c.put_in_by_provision}</a>
+                    ) : (
+                      c.put_in_by_provision
+                    )}
+                  </td>
+                  <td data-label="What happened">
+                    {c.effect === "inserted" ? `${fresh(c)} inserted` : LATER[c.effect]}
+                    {c.amending_provision ? ` by ${c.amending_provision}` : ""}
+                    {c.evidence_url ? (
+                      <>
+                        {" · "}
+                        <a href={c.evidence_url} target="_blank" rel="noreferrer">
+                          source<span className="visually-hidden"> for {c.affected}</span>
+                        </a>
+                      </>
+                    ) : null}
+                  </td>
+                </tr>
+                {c.amending_words ? (
+                  <tr className="law-changes-words">
+                    <td colSpan={3}>
+                      <details>
+                        <summary>
+                          Read the {c.effect === "inserted" || c.effect === "substituted" ? "new" : "amending"} words
+                          <span className="visually-hidden">
+                            {" "}for {c.effect === "inserted" ? (c.inserted ?? []).join(", ") : c.affected}
+                          </span>
+                        </summary>
+                        <blockquote>{c.amending_words}</blockquote>
+                      </details>
+                    </td>
+                  </tr>
+                ) : null}
+              </Fragment>
+            ))}
+          </tbody>
+        ))}
+      </table>
+      {items.length > SHOWN && !all ? (
+        <button type="button" className="link-button" onClick={() => setAll(true)}>
+          Show all {items.length}
+        </button>
+      ) : null}
+      {amended.map((c) => (
+        <p className="law-changes-more" key={c.amended_law ?? ""}>
+          {one ? "The main law, the " : "The "}
+          {c.amended_work_id ? (
+            <><a href={"/sources/" + encodeURIComponent(c.amended_work_id)}>{bare(c.amended_law)}</a>, is in OpenAlvary.</>
+          ) : (
+            <>{bare(c.amended_law)}, is not yet in OpenAlvary.</>
+          )}
+        </p>
+      ))}
+    </section>
+  );
+}
+
+const bare = (name?: string | null) => (name ?? "law changed").replace(/^The /, "");
+
+/** The sections of this Act whose words in the main law were changed later: a marker of its own, for the
+ * section itself did not change. */
+export function laterMarks(changes: LegalChangePage | undefined): Map<string, string[]> {
+  const marks = new Map<string, string[]>();
+  for (const c of putIn(changes)) {
+    if (!c.put_in_by_locator) continue;
+    const id = anchorForLocator(c.put_in_by_locator.split("__")[0]);
+    const what = c.effect === "inserted" ? `${fresh(c)} inserted` : LATER[c.effect].toLowerCase();
+    marks.set(id, [...(marks.get(id) ?? []), `${c.affected}: ${what} by ${c.amending_citation ?? "a later law"}`]);
+  }
+  return marks;
 }
 
 /** For the reader's markers: each changed provision's block id (its section or article: the first part of

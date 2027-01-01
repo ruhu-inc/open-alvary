@@ -167,7 +167,7 @@ def batches(records: list[dict], seeded: Corpus):
     offices = {a.id: a.model_dump(mode="json") for a in seeded.authorities}
     for x in records:
         j = x["jurisdiction_id"]
-        places.setdefault(j, {"id": j, "name": NAMES.get(j, j)})
+        places.setdefault(j, {"id": j, "name": NAMES.get(j, j), "country_code": j[:2].upper()})
         offices.setdefault(
             x["authority_id"],
             {"id": x["authority_id"], "jurisdiction_id": j, "kind": "other", "official_url": x["canonical_url"],
@@ -241,16 +241,24 @@ def changes(records: list[dict]) -> list[dict]:
     for x in records:
         if (HOME / f"{x['id']}.chg.json").exists():
             for c in read(f"{x['id']}.chg.json")["items"]:
+                away = c.get("relation") == "on_words_put_in"
+                if away and c.get("amended_work_id"):
+                    continue  # the amended law's own copy has it
                 rows.append({
-                    "event_id": c["event_id"], "affected_work": x["id"], "effect": c["effect"],
+                    "event_id": c["event_id"], "affected_work": None if away else x["id"],
+                    "affected_citation": c.get("amended_law") if away else None,
+                    "affected_provision": c["affected"] if away and c["affected"] != "whole" else None,
+                    "put_in_by_work": x["id"] if away else c.get("put_in_by_work_id"),
+                    "put_in_by_locator": c.get("put_in_by_locator"),
+                    "put_in_by_provision": c.get("put_in_by_provision"), "effect": c["effect"],
                     "scope": "whole" if c["affected"] == "whole" else "explicit_nodes",
-                    "locators": c.get("affected_locators") or [], "inserted": c.get("inserted") or [],
+                    "locators": [] if away else c.get("affected_locators") or [], "inserted": c.get("inserted") or [],
                     "insert_after": c.get("insert_after"), "amending_work": c.get("amending_work_id"),
                     "amending_citation": c.get("amending_citation"), "amending_provision": c.get("amending_provision"),
                     "date_from": c.get("effective_from"), "date_to": c.get("effective_until"), "precision": c["precision"],
                     "conditions": c.get("conditions"), "evidence_url": c.get("evidence_url"), "note": c.get("note"),
                     "in_texts": json.dumps({t["content_hash"]: t["in_this_text"] for t in c["texts"]}),
-                    "supersedes_event_id": c.get("supersedes"),
+                    "supersedes_event_id": c.get("supersedes"), "amending_words": c.get("amending_words"),
                 })  # fmt: skip
     return rows
 

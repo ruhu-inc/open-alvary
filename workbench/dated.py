@@ -26,7 +26,7 @@ from pydantic import ValidationError
 
 from operations.coverage import ATTESTATION_ID, AttestationIn
 from operations.dated_reviews import REVIEW_ID, UUID4, DatedReviewIn, too_early
-from workbench import auth, content, publication, structure_edits
+from workbench import auth, content, law_links, publication, structure_edits
 from workbench.editorial import head_of, histories, problems
 from workbench.store import Conflict
 
@@ -272,13 +272,18 @@ def spans(text: publication.Text) -> dict[str, str]:
 
 
 def reviewed_events(store, work: str) -> list[str]:
-    """The reviewed changes the workbench holds for the work: what a coverage statement is bound to."""
-    items = histories(store.legal_events_touching(work), "event_id")
-    return sorted(
-        event_id
-        for event_id, (head, *_) in items.items()
-        if head["status"] == "reviewed" and (head["event"].get("change") or {}).get("effect") != "inserted"
-    )
+    """The reviewed changes the workbench holds for the work: what a coverage statement is bound to. A change
+    recorded here but made to another law is that law's, and one matched to this law is its own."""
+    known = law_links.heads(store.law_link_revisions())
+    rows = store.legal_events_concerning(work, law_links.matched_events(work, known))
+    found = []
+    for event_id, (head, *_) in histories(rows, "event_id").items():
+        event = law_links.resolved(event_id, head["event"], known)
+        effect = (event.get("change") or {}).get("effect")
+        elsewhere = effect and event.get("affected_work") != work
+        if head["status"] == "reviewed" and effect != "inserted" and not elsewhere:
+            found.append(event_id)
+    return sorted(found)
 
 
 def again(store, library) -> dict[str, dict]:

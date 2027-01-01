@@ -259,7 +259,9 @@ OPERATIONS: dict[str, dict] = {
         "inserted, each with the amending law and provision, the dates, and whether each published text of "
         "the record includes it. A repealed part may no longer be in force, and the published words of any "
         f"other changed part may not be current. {CHANGED_PART} For one part, ask Check cited parts. "
-        f"{CURRENTNESS_BASIS} Only changes a reviewer has checked against the official "
+        f"{CURRENTNESS_BASIS} `relation` says whose words changed: `direct`, the record's own; "
+        "`on_words_put_in`, words the record had put into another law, which `amended_law` names. The "
+        "record's own text did not change then. Only changes a reviewer has checked against the official "
         "text: none listed does not prove the law was never amended.",
         "parameters": {
             "source_id": "The record's ID.",
@@ -1580,11 +1582,20 @@ FIELDS: dict[str, dict[str, str]] = {
     "LegalChangePage": {
         "source_id": "The record's ID.",
         "total": "How many changes match, on every page.",
+        "total_direct": "How many of them changed the record's own words. Given where the next count is.",
+        "total_on_words_put_in": "How many of them changed words the record had put into another law.",
         "items": "This page's changes, newest first.",
         "next_cursor": "Pass it as `cursor` for the next page; absent on the last.",
     },
     "LegalChangeView": {
-        "event_id": "The change's ID.",
+        "event_id": "The change's ID. One change seen from two records has one ID.",
+        "relation": "`direct`: the later law changed this record's own words. `on_words_put_in`: it changed "
+        "another law, in words this record had put there; this record's own text did not change.",
+        "amended_law": "For `on_words_put_in`: the law whose words changed.",
+        "amended_work_id": "Its record, where it is published here.",
+        "put_in_by_work_id": "The earlier law that put the changed words in, where its record is published here.",
+        "put_in_by_provision": "The provision of that law that put them in, as cited.",
+        "put_in_by_locator": "The locator of that provision.",
         "effect": "What the later law did: `substituted`, `inserted`, `repealed`, `words_amended` or `renumbered`.",
         "affected": "The parts changed, as cited (`s. 5(2)`), or `whole`.",
         "affected_locators": "Their locators.",
@@ -1593,7 +1604,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "amending_citation": "The law that makes the change, as cited.",
         "amending_provision": "Its provision that makes the change.",
         "amending_work_id": "The amending law's record, where it is published here.",
-        "amending_anchor_id": "Its amending provision, where published here: read it for the new words.",
+        "amending_anchor_id": "Its amending provision, where published here. The new words are there, and in `amending_words` when recorded.",
         "effective_from": "The day the change takes effect, when known.",
         "effective_until": "The day it stops having effect, when it is temporary.",
         "precision": "How precise `effective_from` is: `day`, `month`, `year` or `unknown`.",
@@ -1601,6 +1612,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "texts": "Each published text of the record, and whether it includes the change.",
         "evidence_url": "The official source the change was checked against.",
         "note": "The reviewer's note.",
+        "amending_words": "The amending law's own words that make the change, as a reviewer took them from its text. Absent when they are not recorded: read the source at `evidence_url`.",
         "supersedes": "The change this one corrects.",
         "superseded_by": "The change that corrects this one: use that one.",
     },
@@ -2495,6 +2507,8 @@ def _responses(
 
 # One record's own answer is a record with where it was published (schema.public.SourceDetail).
 FIELDS["SourceDetail"] = FIELDS["SourceView"] | {
+    "changes_to_words_put_in": "How many later changes there are to words this record put into another "
+    "law. Its own text stands; list them with the record's changes.",
     "publications": "Where the record was published: each appearance in a gazette or official journal "
     "that a reviewer checked against the printed issue, oldest first. Only on the answer for one "
     "record, never in a list or a search. Absent when none is checked and shown: that says nothing "

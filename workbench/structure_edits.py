@@ -183,9 +183,17 @@ def incoming(db, work, changed_parts):
 
     from sqlalchemy import func
 
-    from workbench.store import citation_revision, instruction_revision, legal_event_revision
+    from workbench import law_links
+    from workbench.store import (
+        citation_revision,
+        instruction_revision,
+        law_link_revision,
+        legal_event_revision,
+    )
 
     changed = set(changed_parts)
+    links = db.execute(select(law_link_revision).order_by(law_link_revision.c.id)).mappings()
+    known = law_links.heads([dict(row) for row in links])
     counts = Counter()
     bindings = []
     for kind, table, key, targets in (
@@ -204,7 +212,10 @@ def incoming(db, work, changed_parts):
             | (
                 legal_event_revision.c.affected_work.is_(None)
                 & (legal_event_revision.c.event["affected_work"].as_string() == work)
-            ),
+            )
+            # A change placed in this text by a match, or to words a section here put into another law.
+            | legal_event_revision.c.event_id.in_(law_links.matched_events(work, known))
+            | (legal_event_revision.c.event[("change", "put_in_by", "work")].as_string() == work),
         ),
     ):
         identity = table.c[key]
@@ -218,8 +229,12 @@ def incoming(db, work, changed_parts):
             elif kind == "instruction":
                 locations = [row["instruction"].get("target")]
             else:
-                event = row["event"]
-                locations = [*(event.get("locators") or []), (event.get("change") or {}).get("insert_after")]
+                event = law_links.resolved(row["event_id"], row["event"], known)
+                change, locations = event.get("change") or {}, []
+                if work in (event.get("affected_work"), row["affected_work"]):
+                    locations = [*(event.get("locators") or []), change.get("insert_after")]
+                if (change.get("put_in_by") or {}).get("work") == work:
+                    locations.append(change["put_in_by"]["locator"])
             for locator in changed.intersection(locations):
                 counts[kind, locator] += 1
                 bindings.append([kind, locator, row[key], row["revision"]])

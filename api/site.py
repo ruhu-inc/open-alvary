@@ -957,12 +957,13 @@ def create_site_app(
         _only(request)
 
         def read(service) -> dict:
-            page = service.legal_changes(source_id, limit=100, current=True)
+            page = service.legal_changes(source_id, limit=100, current=True, page_words=None)
             payload = page.model_dump(mode="json", exclude={"next_cursor"})
             payload["version_summaries"] = []
-            for edition in page.items[0].texts if page.items else ():
+            direct = [item for item in page.items if item.relation == "direct"]
+            for edition in direct[0].texts if direct else ():
                 counts = service.changes_in(
-                    page.source_id, edition.version_id, {item.event_id for item in page.items}
+                    page.source_id, edition.version_id, {item.event_id for item in direct}
                 )
                 payload["version_summaries"].append(
                     {

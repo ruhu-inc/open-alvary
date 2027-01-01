@@ -346,6 +346,24 @@ def test_the_changes_one_amending_law_makes_are_proposed_at_once_and_kept_out_of
     events.EventFile.model_validate({"events": exported})
 
 
+def test_long_amending_words_are_kept_line_by_line_and_never_cut(world):
+    """The words are published and the short quote that proves a change is not, so the two stay apart."""
+    reviewer = signed_in(world, "reviewer@example.org")
+    words = "3. Section 1 is substituted—\n\n“1.  (1) " + "The levy is payable yearly. " * 200 + "”"
+    row = {"effect": "substituted", "provisions": ["sec_1"], "quote": "Section 1 is substituted"}
+    assert batch(reviewer, [row | {"amending_words": words}]).status_code == 200
+    [item] = listed(reviewer)["events"]
+    kept = item["event"]["change"]["amending_words"]
+    assert kept.split("\n")[:2] == ["3. Section 1 is substituted—", ""] and " ".join(
+        kept.split()
+    ) == " ".join(words.split())
+    assert item["event"]["evidence"]["quote"] == "Section 1 is substituted"
+    for too_long in ("w" * 20_001, "ỳ" * 15_000):
+        refused = batch(reviewer, [row | {"amending_words": too_long}])
+        assert refused.status_code == 422 and "too long" in refused.text
+    assert len(listed(reviewer)["events"]) == 1
+
+
 def test_a_change_that_does_not_add_up_is_refused_and_nothing_of_its_batch_is_saved(world):
     reviewer = signed_in(world, "reviewer@example.org")
     unnamed = batch(

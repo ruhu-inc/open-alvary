@@ -349,6 +349,16 @@ def from_workbench(
     except Exception as error:  # noqa: BLE001 - publishing goes on with the Details' copies
         print(f"Legal statuses not read ({type(error).__name__}): the approved Details' copies are published")
         statuses = {}
+    try:
+        from workbench.repeals import UNSETTLED, works_unsettled
+
+        # Every section repealed since the status was checked: readers see "Not yet checked" meanwhile.
+        for raw in works_unsettled(
+            store, library, statuses, {r for raws in raw_by_published.values() for r in raws}
+        ):
+            statuses[raw] = {"latest": None, "checked": dict(UNSETTLED)}
+    except Exception as error:  # noqa: BLE001 - publishing goes on with the statuses as checked
+        print(f"Repealed sections not read ({type(error).__name__}): the checked statuses are published")
     for work, documents in sorted(works.items()):
         found = None
         read = [
@@ -4355,13 +4365,13 @@ def _run_once(
                 expected = catalogue_revision(db)
 
             def related_inputs():
-                heads = legal_changes.reviewed(review_store.legal_event_revisions())
+                heads = reviewed_changes(review_store)
                 names = review_store.names({h["author"] for h in heads.values()}) if heads else {}
                 held = privacy_holds(target_store) | {w for r in readings for w in r.texts.withheld}
                 decisions = review_store.inclusion_decisions(heads) if heads else []
-                return heads, names, held, decisions
+                return heads, names, held, decisions, unnamed_works(target_store, readings, held)
 
-            def fingerprint(heads, names, held, decisions, register=None):
+            def fingerprint(heads, names, held, decisions, unnamed, register=None):
                 return digest(
                     [
                         frozen,
@@ -4372,6 +4382,7 @@ def _run_once(
                                 sorted(held),
                                 PUBLISHED_WORK_ALIASES,
                                 decisions,
+                                sorted(unnamed),
                                 series_step.export if register is None else register,
                             ],
                             sort_keys=True,
@@ -4380,8 +4391,8 @@ def _run_once(
                     ]
                 )
 
-            heads, names, held, decisions = related_inputs()
-            inputs = fingerprint(heads, names, held, decisions)
+            heads, names, held, decisions, unnamed = related_inputs()
+            inputs = fingerprint(heads, names, held, decisions, unnamed)
 
         # Events may join works in different countries. Stage all positive
         # selections together, after the independently committed restrictions.
@@ -4441,7 +4452,7 @@ def _run_once(
                 )
                 result = legal_changes.publish(
                     target_store.engine, heads, names, PUBLISHED_WORK_ALIASES, held, connection=connection,
-                    answers=answers,
+                    answers=answers, titles=workbench_titles(library), unnamed=unnamed,
                 )  # fmt: skip
                 if "changes_table" in result:
                     raise Refused("Cannot publish without the legal changes table")
@@ -4500,7 +4511,7 @@ def _run_once(
                 versions = inventory.versions | {v.id: (v.source_id, v.content_hash) for v in after}
             summary["legal_changes"] = publish_legal_changes(
                 review_store, run_store, [*readings, *checked] if scope else readings, dry_run=dry_run,
-                statuses={**previous, **_by_document(rows)}, versions=versions,
+                statuses={**previous, **_by_document(rows)}, versions=versions, library=library,
             )  # fmt: skip
         if scope is not None:
             now_held = _as_catalogued(run_store.load(), control)
@@ -4631,6 +4642,28 @@ def inclusion_answers(heads: dict, decisions: list[dict], statuses: dict[str, di
     return inclusion.by_version(inclusion.reviewed(heads, decisions), served, versions, affected)
 
 
+def reviewed_changes(review_store) -> dict[str, dict]:
+    """The reviewed events as they read once the laws they name are matched (workbench.law_links)."""
+    from operations import legal_changes
+    from workbench import law_links
+
+    heads = legal_changes.reviewed(review_store.legal_event_revisions())
+    return law_links.apply(heads, law_links.heads(review_store.law_link_revisions())) if heads else heads
+
+
+def unnamed_works(target_store, readings, held: set[str]) -> set[str]:
+    """The records a change may not even name as the law it changes: names withheld, held for privacy, or
+    withdrawn for a reason that is not told."""
+    return held | privacy_blocked(target_store) | {w for r in readings for w in r.texts.confidential}
+
+
+def workbench_titles(library) -> dict[str, str]:
+    """Each work's title by its published id, which names a law whose record is not public yet."""
+    if library is None:
+        return {}
+    return {published_work_id(d): d["title"] for d in library.documents() if d.get("title")}
+
+
 def publish_legal_changes(
     review_store,
     target_store,
@@ -4639,6 +4672,7 @@ def publish_legal_changes(
     dry_run: bool = False,
     statuses: dict[str, dict] | None = None,
     versions: dict | None = None,
+    library=None,
 ) -> dict:
     """The reviewed legal events and changes, after the records and texts they belong to
     (operations.legal_changes; legal-status plan, Phase 2B). It never stops the run: an events table it
@@ -4648,7 +4682,7 @@ def publish_legal_changes(
     from operations import legal_changes
 
     try:
-        heads = legal_changes.reviewed(review_store.legal_event_revisions())
+        heads = reviewed_changes(review_store)
         decisions = review_store.inclusion_decisions(heads) if heads else []
     except Exception as error:  # noqa: BLE001 - the run goes on; what is published stays
         print(
@@ -4664,8 +4698,9 @@ def publish_legal_changes(
             else {}
         )
         return legal_changes.publish(
-            target_store.engine, heads, names, PUBLISHED_WORK_ALIASES, held, dry_run=dry_run, answers=answers
-        )
+            target_store.engine, heads, names, PUBLISHED_WORK_ALIASES, held, dry_run=dry_run, answers=answers,
+            titles=workbench_titles(library), unnamed=unnamed_works(target_store, readings, held),
+        )  # fmt: skip
     except Exception as error:  # noqa: BLE001 - reported on the run; records and texts are published
         print(f"Legal events and changes not published ({type(error).__name__}: {error})"[:500])
         return {"failed": f"{type(error).__name__}: {error}"[:500]}

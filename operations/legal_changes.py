@@ -13,6 +13,11 @@ the answer per edition (workbench.inclusion), and the caller gives each event's 
 versions publishing served for that edition (``answers``). A text's hash never names the edition, so an
 answer kept only by hash, as before 19 December 2026, is not published: it reads as not checked.
 
+A change may be to a law with no public record (owner, 2027-01-01). It is then published for the earlier Act
+that put the changed words in, whose record tells it, and names the law changed as cited; it is no legal
+event, and waits where no such Act is public. Such a name is first compared with the records that may not be
+named: one that may be the same is held for a person.
+
 Works are named by their published ids (operations.publish's aliases). A work that is not public waits
 for its record. A work whose names a reviewer withheld, or that a privacy review holds, publishes no
 event and no change, and loses those it had. An event that no longer fits the published text (its
@@ -30,6 +35,16 @@ from sqlalchemy import text
 from operations import events as legal_events
 
 FORCE_FREE = {"inserted"}  # effects whose event is not published as a legal event
+PREFIX = {"sec": "s.", "art": "art.", "reg": "reg.", "rule": "r."}
+
+
+def as_cited(locator: str) -> str:
+    """A section's locator as it is cited ("sec_39A__subsec_2" is "s. 39A(2)"), where no public text of its
+    law can say."""
+    first, *rest = locator.split("__")
+    kind, _, number = first.partition("_")
+    inner = "".join(f"({part.rpartition('_')[2]})" for part in rest)
+    return f"{PREFIX[kind]} {number.upper()}{inner}"[:80] if kind in PREFIX else locator[:80]
 
 
 def reviewed(revisions: list[dict]) -> dict[str, dict]:
@@ -56,6 +71,7 @@ def change_row(
     change = event["change"]
     evidence = event.get("evidence") or {}
     amending = event.get("asserting_work")
+    put_in = change.get("put_in_by")
     when = head["created_at"]
     return {
         "event_id": event_id,
@@ -76,18 +92,36 @@ def change_row(
         "in_texts": dict(in_texts or {}),
         "evidence_url": evidence.get("url"),
         "evidence_quote": evidence.get("quote"),
+        "amending_words": change.get("amending_words"),
         "note": change.get("note"),
         "reviewed_by": reviewer,
         "reviewed_at": when if isinstance(when, datetime) else datetime.fromisoformat(str(when)),
         "supersedes_event_id": event.get("supersedes"),
+        # The law changed is named as cited only where it has no public record of its own.
+        "affected_citation": None if event["affected_work"] else change.get("affected_citation"),
+        "affected_provision": change.get("affected_provision"),
+        "put_in_by_work": put_in["work"] if put_in else None,
+        "put_in_by_locator": put_in["locator"] if put_in else None,
+        "put_in_by_provision": put_in["provision"] if put_in else None,
     }
+
+
+def unlinked(event: dict, title: str | None) -> dict:
+    """The event for a law with no public record: the law by its name, its sections as cited."""
+    change = dict(event["change"])
+    change["affected_citation"] = (change.get("affected_citation") or title or "")[:300] or None
+    named = [*(event.get("locators") or []), *filter(None, [change.pop("insert_after", None)])]
+    if named and not change.get("affected_provision"):
+        change["affected_provision"] = ", ".join(as_cited(x) for x in named)[:80]
+    return {**event, "affected_work": None, "locators": [], "change": change}
 
 
 COLUMNS = (
     "event_id", "affected_work", "effect", "scope", "locators", "inserted", "insert_after", "amending_work",
     "amending_citation", "amending_provision", "amending_locator", "date_from", "date_to", "precision",
     "conditions", "in_texts", "evidence_url", "evidence_quote", "note", "reviewed_by", "reviewed_at",
-    "supersedes_event_id",
+    "supersedes_event_id", "amending_words", "affected_citation", "affected_provision", "put_in_by_work",
+    "put_in_by_locator", "put_in_by_provision",
 )  # fmt: skip
 
 
@@ -122,12 +156,17 @@ def publish(
     dry_run: bool = False,
     connection=None,
     answers: dict[str, dict[str, str]] | None = None,
+    titles: dict[str, str] | None = None,
+    unnamed: set[str] = frozenset(),
 ) -> dict:
     """Publish the reviewed events and their changes. ``heads``: each reviewed event's latest revision
     (``reviewed``); ``names``: reviewers' names by email; ``aliases``: workbench work id → published id;
     ``held``: published work ids that publish no events or changes (withheld names, privacy holds);
-    ``answers``: each event's reviewed "in this text?" answers by version id (workbench.inclusion)."""
+    ``answers``: each event's reviewed "in this text?" answers by version id (workbench.inclusion);
+    ``titles``: the workbench's titles by published id, which name a law not public yet; ``unnamed``:
+    published ids that are not even named, those held apart."""
     from changes.record import current
+    from workbench import law_links
 
     if connection is None and not dry_run and heads:
         from operations.activation_postgres import installed
@@ -145,14 +184,19 @@ def publish(
         event = dict(head["event"])
         event["affected_work"] = alias(event.get("affected_work"))
         event["asserting_work"] = alias(event.get("asserting_work"))
+        if put_in := (event.get("change") or {}).get("put_in_by"):
+            event["change"] = {**event["change"], "put_in_by": {**put_in, "work": alias(put_in["work"])}}
         items.append((event_id, head, event))
     works = {e["affected_work"] for _, _, e in items if e["affected_work"]}
     amending = {e["asserting_work"] for _, _, e in items if e.get("asserting_work")}
+    putting = {p["work"] for _, _, e in items if (p := (e.get("change") or {}).get("put_in_by"))}
+    titles, unnamed = titles or {}, set(unnamed) | held
     with engine.connect() if connection is None else nullcontext(connection) as conn:
-        public = set(current(conn, works | amending)) if works | amending else set()
+        public = set(current(conn, works | amending | putting)) if works | amending | putting else set()
+        secret = _names_of(conn, unnamed, titles)
         table = _table(conn)
         locators: dict[str, set[str]] = {}
-        for work in works & public - held:
+        for work in (works | putting) & public - held:
             try:
                 locators[work] = legal_events._locators(conn, work)
             except Exception:  # noqa: BLE001 - a work with no public text: provisions are not checked
@@ -180,9 +224,30 @@ def publish(
     for event_id in order:
         head, event = by_id[event_id]
         work = event["affected_work"]
-        if not work or work not in public:
+        put_in = (event.get("change") or {}).get("put_in_by")
+        if put_in and (put_in["work"] not in public or put_in["work"] in unnamed):
+            # The earlier Act is not public: the law changed tells the change, and does not name that Act.
+            event = {**event, "change": {k: v for k, v in event["change"].items() if k != "put_in_by"}}
+            put_in = None
+        if (not work or work not in public) and not put_in:
             report["waiting"] += 1
             continue
+        if not work or work not in public:
+            if work in unnamed or event.get("asserting_work") in held:
+                report["held"] += 1
+                continue
+            event = unlinked(event, titles.get(work))
+            name = event["change"]["affected_citation"]
+            if not name:
+                report["waiting"] += 1
+                continue
+            bases = {law_links.base(n) for n in (name, titles.get(work) or "")} - {""}
+            if bases & secret:
+                report["quarantined"].append({"event_id": event_id, "work": put_in["work"],
+                    "reason": "the law it names may be a record that may not be named: a person checks it"})  # fmt: skip
+                refused.add(event_id)
+                continue
+            work = None
         if work in held or event.get("asserting_work") in held:
             report["held"] += 1
             continue
@@ -196,6 +261,11 @@ def publish(
         effect = change.get("effect")
         missing = [x for x in [*(event.get("locators") or []), *([change["insert_after"]] if effect == "inserted"
                    else [])] if locators.get(work) and x not in locators[work]]  # fmt: skip
+        if put_in and locators.get(put_in["work"]) and put_in["locator"] not in locators[put_in["work"]]:
+            report["quarantined"].append({"event_id": event_id, "work": put_in["work"],
+                                          "reason": f"no public text of it has {put_in['locator']}"})  # fmt: skip
+            refused.add(event_id)
+            continue
         if missing:
             report["quarantined"].append({"event_id": event_id, "work": work,
                                           "reason": f"no public text of it has {', '.join(missing)}"})  # fmt: skip
@@ -214,8 +284,8 @@ def publish(
             engine, table, published_rows, report, dry_run, remove_others=False, connection=connection
         )
     for event_id, head, event, reviewer, effect, work in eligible:
-        if effect in FORCE_FREE:
-            continue
+        if effect in FORCE_FREE or not work or (event.get("change") or {}).get("affected_provision"):
+            continue  # its provision is in no text published here
         published = {k: v for k, v in event.items() if k != "change"}
         file = {"events": [{**published, "id": event_id, "review_state": "reviewed", "reviewed_by": reviewer,
                             "reviewed_at": head["created_at"].isoformat()}]}  # fmt: skip
@@ -246,7 +316,21 @@ def publish(
     return report
 
 
-def _pair(row) -> tuple[str | None, str]:
+def _names_of(conn, works: set[str], titles: dict[str, str]) -> set[str]:
+    """The names, chapter and year aside, of records that may not be named (workbench.law_links.base)."""
+    from api.store import tables
+    from workbench.law_links import base
+
+    if not works:
+        return set()
+    sources = tables["sources"]
+    found = [titles.get(w) for w in works]
+    for row in conn.execute(sources.select().where(sources.c.id.in_(sorted(works)))):
+        found += [row.payload.get("title"), row.payload.get("citation")]
+    return {base(name) for name in found if name} - {""}
+
+
+def _pair(row) -> tuple[str | None, str | None]:
     return (row["amending_work"], row["affected_work"])
 
 
@@ -260,7 +344,7 @@ def _links_to_recheck(engine, connection, before: set, after: set) -> list[dict]
     left the corpus in this run. A link is a reviewed fact of its own (it comes from the reviewed details)
     and stays public; the run names it so that a person looks at it again, once, when what stood behind it
     has gone. No link is taken down or changed here."""
-    lost = sorted((newer, older) for newer, older in before - after if newer)
+    lost = sorted((newer, older) for newer, older in before - after if newer and older)
     if not lost:
         return []
     from api.store import tables

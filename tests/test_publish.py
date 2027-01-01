@@ -1368,6 +1368,9 @@ class Collection:
         return "legislation"  # the laws here were approved as laws (M11-T8a has its own double)
 
     # the review store
+    def law_link_revisions(self):
+        return []
+
     def legal_event_revisions(self):
         return []
 

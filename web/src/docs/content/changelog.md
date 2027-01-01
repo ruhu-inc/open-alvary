@@ -5,6 +5,14 @@ description: Changes to the API, the MCP server and these docs.
 
 Changes that affect how you use the API and the MCP server, newest first. New fields, values and routes can come at any time; a breaking change comes only as a new version, announced here first. See [Compatibility](/docs/compatibility).
 
+## January 2027
+
+- New: later changes to words a law put into another law. An amending law often puts words into a main law, and a later law then changes those words. The change is made to the main law, and the amending law's own text stays as published. [Get a record's changes](/docs/api/get-legal-changes) (MCP `get_legal_changes`) now lists such a change on the amending law's record too, even where the main law has no record here. Each item has a `relation`: `direct` when the record's own words changed, which every item was before, and `on_words_put_in` when the change was made to another law, named in `amended_law` and, where it has a public record, `amended_work_id`. `put_in_by_work_id`, `put_in_by_provision` and `put_in_by_locator` name the law and the provision that put the words in. The answer counts the two apart in `total_direct` and `total_on_words_put_in`, and [Get a record](/docs/api/get-source) gives the second as `changes_to_words_put_in`. One change listed on two records has one `event_id`: count it once. **If you read every item as a change to the record's own words, check `relation` first.** See [Words put into another law](/docs/records#words-put-into-another-law).
+
+## 31 December 2026
+
+- New: the words of the law that makes a change. Each item of [Get a record's changes](/docs/api/get-legal-changes) (MCP `get_legal_changes`) can now have `amending_words`: the amending law's own words, as a reviewer recorded them, even where that law has no record here. It is left out where no words are recorded, and where the record changed has no published text. A page of the API route or the MCP tool can now hold fewer changes than `limit` when the words are long: follow `next_cursor` until it is null, as before. See [Sections a later law changed](/docs/records#sections-a-later-law-changed).
+
 ## 30 December 2026
 
 - New: how a law was made, and who signed it. [Get a record](/docs/api/get-source) (MCP `get_source`) now has `details`: what a reviewer confirmed of the document beside its text. For a law, that is its number and full title, each step by which it was made with its date and signatory, and the laws it was made under. For a judgment, it is the court, case numbers, judges, parties and outcome. What the reviewer looked for and the copy does not state is said. It is on the answer for one record only, and is left out where a name in the case is withheld. See [Reviewed details](/docs/records#reviewed-details).

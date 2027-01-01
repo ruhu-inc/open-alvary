@@ -29,7 +29,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from operations.events import EVENT_ID, EVENT_TYPES, EventFile, EventIn, in_a_circle, propose_from
-from workbench import auth, claims, content, inclusion, publication, record_view
+from workbench import auth, claims, content, inclusion, law_links, publication, record_view
 from workbench.consolidation import Instruction
 from workbench.store import Conflict
 
@@ -59,6 +59,8 @@ TEXTUAL_EFFECTS = ("substituted", "inserted", "repealed", "words_amended", "renu
 EFFECT_TYPE = {"repealed": "repealed"}  # each other textual change is an "amended" event
 IN_THIS_TEXT = ("yes", "no", "partly", "unknown")
 MAX_BATCH = 200
+MOST_WORDS = 20_000  # characters of the amending law's words with one change, as the database allows (0097)
+MOST_WORD_BYTES = 40_000  # so that one change always fits an MCP answer
 SHA256 = re.compile(r"[0-9a-f]{64}")
 JSON_BODY = Body(...)
 
@@ -90,16 +92,34 @@ def _clean(value) -> str | None:
     return " ".join(str(value).split()) or None if value is not None else None
 
 
+def _words(value) -> str | None:
+    """The amending law's words, their lines kept. Refused when too long: words cut short would read as the
+    whole of what the law now says."""
+    if value is None:
+        return None
+    lines = [" ".join(line.split()) for line in str(value).splitlines()]
+    words = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    if len(words) > MOST_WORDS or len(words.encode()) > MOST_WORD_BYTES:
+        raise ValueError(
+            f"the amending words are too long ({len(words):,} characters; at most {MOST_WORDS:,}): "
+            "enter each section as its own change"
+        )
+    return words or None
+
+
 # --- legal events (CPR-02) ---------------------------------------------------------------------------
 
 
-def event_fields(given: dict, work: str, url: str | None, text_sha256: str | None = None) -> dict:
+def event_fields(
+    given: dict, work: str, url: str | None, text_sha256: str | None = None, jurisdiction: str | None = None
+) -> dict:
     """An event as the editor gave it, in operations.events' shape less its id and review. The affected
     work defaults to this work. The asserting work defaults to this work too, unless the change names an
     amending law only by its citation (one the workbench does not hold): then it is none, never this law,
     which would say the law amends itself (correctness review, 2026-12-06). The evidence's address
     defaults to the document's source only for what this law itself asserts. ``text_sha256``: the text of
-    the affected law the editor is looking at, which "in this text?" is answered for."""
+    the affected law the editor is looking at, which "in this text?" is answered for. A change to a law the
+    workbench does not hold names it as cited, and has no affected work (workbench.law_links)."""
     if not isinstance(given, dict):
         raise ValueError("the event must be an object")
     evidence = given.get("evidence") or {}
@@ -114,9 +134,13 @@ def event_fields(given: dict, work: str, url: str | None, text_sha256: str | Non
         asserting = work
     if asserting == work and cited and "asserting_work" not in given:
         asserting = None
+    named = (change or {}).get("affected_citation")
+    affected = _clean(given.get("affected_work", None if named else work))
+    if named:
+        change["affected_key"] = law_links.key_of(jurisdiction, named)
     return {
         "type": given.get("type"),
-        "affected_work": _clean(given.get("affected_work", work)),
+        "affected_work": affected,
         "asserting_work": asserting,
         "scope": given.get("scope") or "whole",
         "locators": [x for x in (_clean(v) for v in locators) if x],
@@ -157,6 +181,12 @@ def change_fields(given, text_sha256: str | None = None) -> dict | None:
         "insert_after": _clean(given.get("insert_after")),
         "in_this_text": _clean(given.get("in_this_text")) or "unknown",
         "note": (_clean(given.get("note")) or "")[:1000] or None,
+        "amending_words": _words(given.get("amending_words")),
+        # The law changed, and the part of it changed, as cited: where the workbench does not hold the law,
+        # or its text does not hold the part because an earlier change inserted it.
+        "affected_citation": (_clean(given.get("affected_citation")) or "")[:300] or None,
+        "affected_provision": (_clean(given.get("affected_provision")) or "")[:80] or None,
+        "put_in_by": _put_in_by(given.get("put_in_by")),
     }
     if out["effect"] is not None and out["effect"] not in TEXTUAL_EFFECTS:
         raise ValueError(f"the change's effect must be one of {', '.join(TEXTUAL_EFFECTS)}")
@@ -166,7 +196,7 @@ def change_fields(given, text_sha256: str | None = None) -> dict | None:
         raise ValueError("an insertion names the provisions it inserts (s. 41A)")
     if out["inserted"] and out["effect"] != "inserted":
         raise ValueError("only an insertion names new provisions")
-    if out["effect"] == "inserted" and not out["insert_after"]:
+    if out["effect"] == "inserted" and not (out["insert_after"] or out["affected_provision"]):
         raise ValueError("an insertion says which provision it follows")
     answer = out.pop("in_this_text")
     explicit = "in_this_text" in given  # left out: the answers already given stand
@@ -176,6 +206,20 @@ def change_fields(given, text_sha256: str | None = None) -> dict | None:
     if not kept and answer == "unknown":
         return None
     return {**kept, "in_texts": {text_sha256: answer} if text_sha256 and explicit else {}}
+
+
+def _put_in_by(given) -> dict | None:
+    """The earlier Act, and its provision, that put the changed words into the law: one step back only."""
+    if not given:
+        return None
+    if not isinstance(given, dict):
+        raise ValueError("the earlier Act that put the words in must be an object")
+    out = {k: _clean(given.get(k)) for k in ("work", "locator", "provision")}
+    if not out["work"] or not out["locator"]:
+        raise ValueError("name the earlier Act and its section that put those words in")
+    if len(out["work"]) > 160 or len(out["locator"]) > 200:
+        raise ValueError("the earlier Act's record id or section is too long")
+    return {**out, "provision": (out["provision"] or out["locator"])[:80]}
 
 
 def taken_answer(fields: dict, text_sha256: str | None) -> str | None:
@@ -221,8 +265,24 @@ def check_event(event_id: str, fields: dict, *, complete: bool, work: str, provi
     work and its evidence's address; a reviewed event may not. Provisions named in this work must be in
     its text as it now stands; another work's are checked when the events are published."""
     probe = {**as_published(fields), "id": event_id, "reviewed_by": "-", "reviewed_at": datetime.now(UTC)}
-    inserting = (fields.get("change") or {}).get("effect") == "inserted"
-    if inserting:
+    change = fields.get("change") or {}
+    inserting = change.get("effect") == "inserted"
+    as_cited = change.get("affected_provision")
+    if fields["affected_work"] is None and change.get("affected_citation"):
+        if not change.get("effect"):
+            raise ValueError("say what the later law does to the law it changes")
+        if fields["locators"] or change.get("insert_after"):
+            raise ValueError("the workbench does not hold that law: give its section as cited (s. 39A(2))")
+        if not as_cited and fields["scope"] != "whole":
+            raise ValueError("name the section changed as cited (s. 39A(2)), or say it is the whole law")
+        probe["affected_work"] = "-"
+    if as_cited:
+        # Its place is not in the text read here: checked as if it were, and never published as a legal
+        # event (operations.legal_changes).
+        if fields["locators"] or change.get("insert_after"):
+            raise ValueError("give the section in the text, or as cited, not both")
+        probe |= {"scope": "explicit_nodes", "locators": ["-"]}
+    elif inserting:
         # An insertion's new provision is not in the text: its event names no provision of the text (its
         # neighbour is not what changed); it is checked here as if it named its place.
         if fields["locators"]:
@@ -233,7 +293,16 @@ def check_event(event_id: str, fields: dict, *, complete: bool, work: str, provi
         probe["evidence"] = {**probe["evidence"], "url": probe["evidence"]["url"] or PLACEHOLDER_URL}
     event = EventIn.model_validate(probe)
     unknown = [x for x in fields["locators"] if fields["affected_work"] == work and x not in provisions]
-    change = fields.get("change") or {}
+    put_in = change.get("put_in_by")
+    if put_in:
+        if not change.get("effect"):
+            raise ValueError("only a change to a law's words has an earlier Act that put them in")
+        if put_in["work"] == fields["affected_work"]:
+            raise ValueError("the earlier Act that put the words in is not the law changed")
+        if put_in["work"] == fields["asserting_work"]:
+            raise ValueError("the earlier Act that put the words in is not the Act that changes them")
+        if put_in["work"] == work and put_in["locator"] not in provisions:
+            unknown.append(put_in["locator"])
     after = change.get("insert_after")
     if after and fields["affected_work"] == work and after not in provisions:
         unknown.append(after)
@@ -262,7 +331,10 @@ def event_file(items: dict[str, list[dict]], names: dict[str, str]) -> EventFile
             "reviewed_at": head["created_at"].isoformat(),
         }
         for event_id, (head, *_) in items.items()
-        if head["status"] == "reviewed" and (head["event"].get("change") or {}).get("effect") != "inserted"
+        if head["status"] == "reviewed"
+        and head["event"].get("affected_work")
+        and (head["event"].get("change") or {}).get("effect") != "inserted"
+        and not (head["event"].get("change") or {}).get("affected_provision")
     ]
     return EventFile.model_validate({"events": events})
 
@@ -351,6 +423,28 @@ def _shown(revisions: list[dict], key: str, value: str) -> dict:
     }  # fmt: skip
 
 
+def text_for(store, library, act: dict) -> publication.Text:
+    """The work's text as it now stands: what proposals are read from and provisions picked in."""
+    return publication.build(
+        publication.as_confirmed(act, store),
+        content.final_pages(library.reading(act["id"]), store.latest_pages(act["id"])),
+    )
+
+
+def provisions_of(text: publication.Text) -> list[dict]:
+    return [
+        {
+            "locator": n.locator,
+            "kind": n.kind,
+            "label": n.label,
+            "heading": n.heading,
+            "page": n.page_start,
+        }
+        for n in text.structure.nodes
+        if n.kind not in NOT_PROVISIONS
+    ]
+
+
 def install(app: FastAPI, store, library, review) -> None:
     """The legal events and amendment instructions of a document's work, beside its pages and details."""
 
@@ -372,24 +466,9 @@ def install(app: FastAPI, store, library, review) -> None:
                          act_id=act_id, approved_act_ids=[], approver_action=approver_action)  # fmt: skip
 
     def text_of(act: dict) -> publication.Text:
-        """The work's text as it now stands: what proposals are read from and provisions picked in."""
-        return publication.build(
-            publication.as_confirmed(act, store),
-            content.final_pages(library.reading(act["id"]), store.latest_pages(act["id"])),
-        )
+        return text_for(store, library, act)
 
-    def provisions(text: publication.Text) -> list[dict]:
-        return [
-            {
-                "locator": n.locator,
-                "kind": n.kind,
-                "label": n.label,
-                "heading": n.heading,
-                "page": n.page_start,
-            }
-            for n in text.structure.nodes
-            if n.kind not in NOT_PROVISIONS
-        ]
+    provisions = provisions_of
 
     def source_url(act: dict) -> str | None:
         if library.manifest_for(act["id"]).get("retrieval_mirror"):
@@ -406,6 +485,56 @@ def install(app: FastAPI, store, library, review) -> None:
         """The workbench's document for a work, if it holds one (any language version)."""
         return next((d for d in (work, f"{work}-en", f"{work}-fr", f"{work}-rw") if library.has(d)), None)
 
+    def amended_laws(act: dict, work: str) -> list[dict]:
+        """The laws this one amends, as its Details and its text name them: what a change to words it put
+        in may be made to. ``held``: the workbench's document for the law, if it has one."""
+        values = (store.latest_details(work) or {}).get("details") or {}
+        if values and not record_view.is_view(values):
+            values = record_view.from_legacy(values, {})[0]
+        out, seen = [], set()
+        for link in [*(values.get("relations") or []), *(act.get("relations") or [])]:
+            name = _clean(link.get("target"))
+            if link.get("kind") != "amends" or not name or law_links.plain(name) in seen:
+                continue
+            seen.add(law_links.plain(name))
+            other = held(link["target_id"]) if link.get("target_id") else None
+            out.append({"name": name, "work": review.details_key(document(other)) if other else None,
+                        "held": other})  # fmt: skip
+        return out
+
+    def check_chain(fields: dict, work: str, beside: list[dict] = ()) -> None:
+        """A change to a part its law's text does not hold is accepted only where an earlier change recorded
+        here inserted the part, or the change names the Act that put it in. The earlier Act named is one the
+        workbench holds, and the section named is in its text."""
+        change = fields.get("change") or {}
+        put_in = change.get("put_in_by")
+        if put_in and put_in["work"] != work:
+            other = held(put_in["work"])
+            if not other:
+                raise ValueError(
+                    f"The workbench does not hold {put_in['work']}, named as putting the words in"
+                )
+            if put_in["locator"] not in {p["locator"] for p in provisions(text_of(document(other)))}:
+                raise ValueError(f"No provision {put_in['locator']} in {put_in['work']}'s text")
+        where, affected = change.get("affected_provision"), fields["affected_work"]
+        if not where or not affected or put_in:
+            return
+        known = law_links.heads(store.law_link_revisions())
+        rows = store.legal_events_concerning(affected, law_links.matched_events(affected, known))
+        events = [
+            law_links.resolved(i, head["event"], known)
+            for i, (head, *_) in histories(rows, "event_id").items()
+            if head["status"] != "rejected"
+        ]
+        for event in [*events, *beside]:
+            names = (event.get("change") or {}).get("inserted") or []
+            if event.get("affected_work") == affected and any(law_links.covers(n, where) for n in names):
+                return
+        raise ValueError(
+            f"{where} is not in the law's text, and no recorded change inserted it: record that change first, "
+            "or name the Act that put it in"
+        )
+
     def attachment(name: str) -> dict:
         return {"Content-Disposition": f'attachment; filename="{name}"'}
 
@@ -416,14 +545,19 @@ def install(app: FastAPI, store, library, review) -> None:
         auth.current(request, store)
         act = document(act_id)
         work = review.details_key(act)
-        items = histories(store.legal_events_touching(work), "event_id")
+        known = law_links.heads(store.law_link_revisions())
+        items = histories(
+            store.legal_events_concerning(work, law_links.matched_events(work, known)), "event_id"
+        )
         text = text_of(act)
         decided = inclusion.latest(store.inclusion_decisions(items.keys()))
 
         def listed(revisions: list[dict]) -> dict:
             """An event as the editor shows it on this document: with this document's own answer only."""
             out = _shown(revisions, "event_id", "event")
-            head = revisions[0]
+            head = {**revisions[0]}
+            head["event"] = law_links.resolved(head["event_id"], head["event"], known)
+            out["matched"] = head["event"] is not revisions[0]["event"]
             decision = decided.get((head["event_id"], act["id"]))
             answer = inclusion.shown(decision, head["event"], text.text_sha256)
             event = bare(head["event"])
@@ -464,6 +598,7 @@ def install(app: FastAPI, store, library, review) -> None:
                 if other != act["id"] and library.has(other)
             ],
             "provisions": provisions(text),
+            "amends": amended_laws(act, work),
             "events": [
                 {**listed(revisions), "recorded_on": revisions[0]["work"]} for revisions in items.values()
             ],
@@ -509,7 +644,12 @@ def install(app: FastAPI, store, library, review) -> None:
         event_id = str(body.get("event_id") or f"evt_{uuid.uuid4()}")
         if not re.fullmatch(EVENT_ID, event_id):
             raise HTTPException(422, "event_id must be evt_ followed by a UUID")
-        head = head_of(store.legal_events_touching(work), "event_id", event_id)
+        known = law_links.heads(store.law_link_revisions())
+        head = head_of(
+            store.legal_events_concerning(work, law_links.matched_events(work, known)), "event_id", event_id
+        )
+        # A change whose law has since been matched reads as a change to that law (workbench.law_links).
+        reads = law_links.resolved(event_id, head["event"], known) if head else None
         # Agents propose (status research finds the changes); reviewing, rejecting and changing a reviewed
         # event stay with approvers (CPR-02, EDT-04; plan review 2026-12-06, D-D), who decide proposals in
         # their approval pass (owner, 2026-12-10: Review → Approval). An agent account holds only the
@@ -524,8 +664,12 @@ def install(app: FastAPI, store, library, review) -> None:
         try:
             if status != "rejected" or not head:
                 text = text_of(act)
-                own = (given.get("affected_work") or work) == work  # "in this text?" is for this law's text
-                fields = event_fields(given, work, source_url(act), text.text_sha256 if own else None)
+                named = isinstance(given, dict) and (given.get("change") or {}).get("affected_citation")
+                # "in this text?" is for this law's text: never asked of a law only named
+                own = (given.get("affected_work") or (None if named else work)) == work
+                fields = event_fields(
+                    given, work, source_url(act), text.text_sha256 if own else None, act.get("jurisdiction")
+                )
                 answer = taken_answer(fields, text.text_sha256 if own else None)
         except ValidationError as error:
             raise HTTPException(422, problems(error)) from error
@@ -535,11 +679,14 @@ def install(app: FastAPI, store, library, review) -> None:
         # that supersedes it, or a rejection (operations.events; correctness review, 2026-12-06). Its answer
         # for another edition is not an edit: it is kept beside the event (S1 Q04.2, AR05).
         if head and head["status"] == "reviewed" and status != "rejected":
-            if bare(fields) != bare(head["event"]):
+            if bare(fields) not in (bare(head["event"]), bare(reads)):
                 raise HTTPException(
                     409, "A reviewed event is not edited: record a new event that supersedes it, or reject it"
                 )
-            return answered(request, act, act_id, who, head, status, answer, text, body)
+            return answered(request, act, act_id, who, {**head, "event": reads}, status, answer, text, body)
+        if head and reads is not head["event"] and status != "rejected" and bare(fields) == bare(reads):
+            # Read on the matched law, reviewed as it was proposed: naming its law as cited.
+            fields, own = head["event"], False
         # Two accounts (D-D): an event is reviewed by an account other than the one that proposed it as it
         # stands, so it is never reviewed on revision one. A proposal read from the text and not edited
         # since may be reviewed by the account that asked for the proposals.
@@ -555,8 +702,9 @@ def install(app: FastAPI, store, library, review) -> None:
             if status == "rejected" and head:
                 fields = head["event"]  # a rejection keeps the event as it stood
             else:
-                known = {p["locator"] for p in provisions(text)}
-                check_event(event_id, fields, complete=status == "reviewed", work=work, provisions=known)
+                held_here = {p["locator"] for p in provisions(text)}
+                check_event(event_id, fields, complete=status == "reviewed", work=work, provisions=held_here)
+                check_chain(fields, work)
                 if fields.get("supersedes"):
                     recorded = {
                         other: held["event"].get("supersedes")
@@ -647,7 +795,8 @@ def install(app: FastAPI, store, library, review) -> None:
         reviewer, then reviewed by another account (an approver)."""
         # Agents never reach here: save_event refuses them anything on an event no longer proposed
         # (AGENT_EVENT_REFUSED), so a later edition's answer on a reviewed event is a person's.
-        if (head["event"].get("affected_work") or head["work"]) != review.details_key(act):
+        named = law_links.missing_key(head["event"])
+        if named or (head["event"].get("affected_work") or head["work"]) != review.details_key(act):
             raise HTTPException(409, "In this text? is answered on a text of the law the change is made to")
         event_id, fields = head["event_id"], head["event"]
         current = latest_decision(event_id, act_id)
@@ -695,7 +844,37 @@ def install(app: FastAPI, store, library, review) -> None:
                 422, "Give the address of the amending law's text: each change is checked against it"
             )
         text = text_of(act)
+        # The law the changes are made to: this one, unless another is named, by record or only as cited.
+        target = body.get("target") or {}
+        if not isinstance(target, dict):
+            raise HTTPException(422, "the law changed must be an object")
+        affected, affected_name = _clean(target.get("work")), _clean(target.get("citation"))
+        if not affected and not affected_name:
+            affected = work
+        if affected_name and not affected:
+            links = law_links.heads(store.law_link_revisions())
+            key = law_links.root(law_links.key_of(act.get("jurisdiction"), affected_name), links)
+            if live := (links.get(key) or {}).get("live"):
+                raise HTTPException(422, f"{affected_name} is in the workbench now: choose {live['target']}")
+        own = affected == work
+        if not own and (body.get("in_this_text") or "unknown") != "unknown":
+            raise HTTPException(
+                422, "Whether the law's text includes these changes is asked on that law's own text"
+            )
+        if affected and not own:
+            other = held(affected)
+            if not other:
+                raise HTTPException(
+                    422, f"The workbench does not hold {affected}: give the law's name instead"
+                )
+            affected = review.details_key(document(other))
+            own = affected == work
         known = {p["locator"] for p in provisions(text)}
+        place_of = (
+            law_links.places(provisions(text if own else text_of(document(held(affected)))))
+            if affected
+            else {}
+        )
         url = source_url(act)
         # "In this text?" for every language version of the law at once (pilot, 2026-12-09): the answer is
         # this document's; each other version the workbench holds gets a copy to confirm on that version,
@@ -714,13 +893,21 @@ def install(app: FastAPI, store, library, review) -> None:
             after = _clean(row.get("insert_after"))
             locators = [] if effect == "inserted" else (row.get("provisions") or [])
             whole = bool(row.get("whole")) and effect != "inserted"
-            if effect != "inserted" and not locators and not whole:
+            as_cited = None if whole else _clean(row.get("provision"))
+            if as_cited and place_of.get(law_links.cited(as_cited)):  # in the law's text: by its place there
+                found = place_of[law_links.cited(as_cited)]
+                as_cited = None
+                if effect == "inserted":
+                    after = after or found
+                else:
+                    locators = locators or [found]
+            if effect != "inserted" and not locators and not whole and not as_cited:
                 raise HTTPException(
                     422, f"change {n}: name the provisions it changes, or say it is the whole law"
                 )
             given = {
                 "type": EFFECT_TYPE.get(effect, "amended") if effect else row.get("type"),
-                "affected_work": work,
+                "affected_work": affected,
                 "asserting_work": _clean(amending.get("work")),
                 "scope": "whole" if whole else "explicit_nodes",
                 "locators": locators,
@@ -744,15 +931,21 @@ def install(app: FastAPI, store, library, review) -> None:
                     "insert_after": after,
                     "in_this_text": body.get("in_this_text"),
                     "note": row.get("note"),
+                    "amending_words": row.get("amending_words"),
+                    "affected_citation": affected_name,
+                    "affected_provision": as_cited,
+                    "put_in_by": row.get("put_in_by"),
                 },
             }
             event_id = f"evt_{uuid.uuid4()}"
             try:
                 if not given["asserting_work"] and not _clean(amending.get("citation")):
                     raise ValueError("name the amending law: its record id or its citation")
-                fields = event_fields(given, work, url, text.text_sha256)
-                answer = taken_answer(fields, text.text_sha256)
+                mine = text.text_sha256 if own else None
+                fields = event_fields(given, work, url, mine, act.get("jurisdiction"))
+                answer = taken_answer(fields, mine)
                 check_event(event_id, fields, complete=False, work=work, provisions=known)
+                check_chain(fields, work, [made_fields for _, made_fields in made])
             except ValidationError as error:
                 raise HTTPException(422, f"change {n}: {problems(error)}") from error
             except ValueError as error:
@@ -770,7 +963,8 @@ def install(app: FastAPI, store, library, review) -> None:
         # All or none: one transaction for every row.
         store.save_new_legal_events(
             [
-                {"event_id": event_id, "work": work, "act_id": act_id, "affected_work": work, "event": fields,
+                {"event_id": event_id, "work": work, "act_id": act_id,
+                 "affected_work": fields["affected_work"], "event": fields,
                  "status": "proposed", "proposed_from": None, "comment": comment}
                 for event_id, fields in made
             ],

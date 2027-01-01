@@ -3655,7 +3655,7 @@
             }
           }
         },
-        "description": "Changes affecting the record, newest first, a page at a time: the parts they substituted, repealed, amended in their words or renumbered, and the parts they inserted, each with the amending law and provision, the dates, and whether each published text of the record includes it. A repealed part may no longer be in force, and the published words of any other changed part may not be current. A later law may affect the part read, a part inside it, its numbering or a part next to it. Read each change's recorded effect, the parts it names, its date and whether the text read includes it. For one part, ask Check cited parts. `currentness` gives a `state` and a `basis`: a `basis` of `record` is the status of the whole record, and does not establish the status of one part. Only changes a reviewer has checked against the official text: none listed does not prove the law was never amended.",
+        "description": "Changes affecting the record, newest first, a page at a time: the parts they substituted, repealed, amended in their words or renumbered, and the parts they inserted, each with the amending law and provision, the dates, and whether each published text of the record includes it. A repealed part may no longer be in force, and the published words of any other changed part may not be current. A later law may affect the part read, a part inside it, its numbering or a part next to it. Read each change's recorded effect, the parts it names, its date and whether the text read includes it. For one part, ask Check cited parts. `currentness` gives a `state` and a `basis`: a `basis` of `record` is the status of the whole record, and does not establish the status of one part. `relation` says whose words changed: `direct`, the record's own; `on_words_put_in`, words the record had put into another law, which `amended_law` names. The record's own text did not change then. Only changes a reviewer has checked against the official text: none listed does not prove the law was never amended.",
         "tags": [
           "Catalogue"
         ],
@@ -12517,6 +12517,30 @@
             "title": "Total",
             "description": "How many changes match, on every page."
           },
+          "total_direct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Direct",
+            "description": "How many of them changed the record's own words. Given where the next count is."
+          },
+          "total_on_words_put_in": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total On Words Put In",
+            "description": "How many of them changed words the record had put into another law."
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/LegalChangeView"
@@ -12553,7 +12577,17 @@
             "type": "string",
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
             "title": "Event Id",
-            "description": "The change's ID."
+            "description": "The change's ID. One change seen from two records has one ID."
+          },
+          "relation": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "on_words_put_in"
+            ],
+            "title": "Relation",
+            "default": "direct",
+            "description": "`direct`: the later law changed this record's own words. `on_words_put_in`: it changed another law, in words this record had put there; this record's own text did not change."
           },
           "effect": {
             "type": "string",
@@ -12656,7 +12690,7 @@
               }
             ],
             "title": "Amending Anchor Id",
-            "description": "Its amending provision, where published here: read it for the new words."
+            "description": "Its amending provision, where published here. The new words are there, and in `amending_words` when recorded."
           },
           "effective_from": {
             "anyOf": [
@@ -12740,6 +12774,80 @@
             "title": "Note",
             "description": "The reviewer's note."
           },
+          "amending_words": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amending Words",
+            "description": "The amending law's own words that make the change, as a reviewer took them from its text. Absent when they are not recorded: read the source at `evidence_url`."
+          },
+          "amended_law": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amended Law",
+            "description": "For `on_words_put_in`: the law whose words changed."
+          },
+          "amended_work_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amended Work Id",
+            "description": "Its record, where it is published here."
+          },
+          "put_in_by_work_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Put In By Work Id",
+            "description": "The earlier law that put the changed words in, where its record is published here."
+          },
+          "put_in_by_provision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Put In By Provision",
+            "description": "The provision of that law that put them in, as cited."
+          },
+          "put_in_by_locator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Put In By Locator",
+            "description": "The locator of that provision."
+          },
           "supersedes": {
             "anyOf": [
               {
@@ -12776,7 +12884,7 @@
           "precision"
         ],
         "title": "LegalChangeView",
-        "description": "One reviewed change by a later law to a record's words (legal-status plan, Phase 2B), with whether\neach of its published texts includes it."
+        "description": "One reviewed change by a later law to a record's words (legal-status plan, Phase 2B), with whether\neach of its published texts includes it. ``on_words_put_in``: the later law changed another law, in\nwords this record had put there; this record's own text did not change."
       },
       "LinkedAct": {
         "properties": {
@@ -15499,6 +15607,18 @@
             ],
             "title": "Publications",
             "description": "Where the record was published: each appearance in a gazette or official journal that a reviewer checked against the printed issue, oldest first. Only on the answer for one record, never in a list or a search. Absent when none is checked and shown: that says nothing about whether the record was published anywhere."
+          },
+          "changes_to_words_put_in": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changes To Words Put In",
+            "description": "How many later changes there are to words this record put into another law. Its own text stands; list them with the record's changes."
           }
         },
         "additionalProperties": false,

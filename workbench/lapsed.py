@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime
 from fastapi import Body, FastAPI, HTTPException, Request
 from sqlalchemy import insert, select
 
-from workbench import auth, case_law, dated, identity
+from workbench import auth, case_law, dated, identity, law_links
 from workbench.editorial import histories
 from workbench.entered import Refused, _text
 from workbench.store import Conflict, lapsed_followup, now, publication_run
@@ -61,10 +61,11 @@ def _links(store) -> dict[str, dict]:
         summary = json.loads(run.summary) if isinstance(run.summary, str) else run.summary
         for link in named(summary):
             out[link["link"]] = {**link, "run": run.id, "since": run.finished_at}
+    latest = {i: head for i, (head, *_) in histories(store.legal_event_revisions(), "event_id").items()}
     behind = {
-        (revisions[0]["event"].get("asserting_work"), revisions[0]["event"].get("affected_work"))
-        for revisions in histories(store.legal_event_revisions(), "event_id").values()
-        if revisions[0]["status"] == "reviewed"
+        (head["event"].get("asserting_work"), head["event"].get("affected_work"))
+        for head in law_links.apply(latest, law_links.heads(store.law_link_revisions())).values()
+        if head["status"] == "reviewed"
     }
     return {item: link for item, link in out.items() if (link["source"], link["target"]) not in behind}
 
