@@ -1456,6 +1456,8 @@ const ISSUES = { // most consequential first
   no_structure_rules: "Layout not supported yet",
   contents_mostly_unmatched: "Contents the text does not match",
   provisions_missing: "No section or article found",
+  section_out_of_place: "A section that is not next in the contents",
+  section_numbered_again: "A section number that opens twice",
   incomplete_table: "Tables to complete before approval",
   repeated_provision: "Sections or articles numbered twice",
   sections_missing: "Section numbers missing from the text",

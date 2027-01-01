@@ -390,6 +390,22 @@ BARE_SECTION = re.compile(
     r"^(\d{1,3}[A-Z]{0,2})(?=[—–]\s*\(\d|[ ]+\(\d{1,3}[A-Z]?\)\.?\s|[ ]+[A-Z])"
     r"\s*(?:[—–]\s*)?(?:(\((\d{1,3}[A-Z]?)\))\.?(?=\s|$))?"
 )
+# A section's number printed with a hyphen or a colon where the Gazette prints a full stop or a dash
+# (Drafting.listed_numbers): "12-(1) No insurer …", "9--(1)", "1 – (1) There is …", "2 - (1) The Council …",
+# "15 - A certificate …", "18: (1) Where …", "33.: Notwithstanding …". Before a word, a hyphen has a space on each side
+# and a colon one after it, so that "3-Month", "12-15" and "2:A" are none. It opens a section only where the contents
+# list it and it is the next they list (ActBuilder.listed_section).
+LISTED_SECTION = re.compile(
+    r"^(\d{1,3}[A-Z]{0,2})"
+    r"(?:\s*[-—–]{1,4}\s*(?=\(\d{1,3}[A-Z]?\)\.?(?:\s|$))"  # "12-(1) ", "2 - (1). "
+    r"|\s+[-—–]{1,4}\s+(?=[A-Z])"  # "15 - A certificate"
+    r"|\.?:\s*(?=\(\d{1,3}[A-Z]?\)\.?(?:\s|$))"  # "18: (1) "
+    r"|\.?:\s+(?=[A-Z]))"  # "33.: Notwithstanding"
+    r"(?:(\((\d{1,3}[A-Z]?)\))\.?(?=\s|$))?"
+)
+# A contents line whose number lost its full stop ("23 Repeal, etc. of 2003 No. 7."): it lists section 23 for
+# LISTED_SECTION alone, and makes no contents entry.
+BARE_ENTRY = re.compile(r"^(\d{1,3}[A-Z]{0,2})[ ]+(?=[A-Z])")
 # A line that opens with a printed number of any common style: "1.", "1)", "(1)", "(a)", "1.1", "A.", "i.".
 PRINTED_NUMBER = re.compile(r"^(?:\d{1,3}(?:\.\d{1,3})*[.)]?|\(\w{1,4}\)|[A-Z]\.|[ivx]{1,4}\.)(?=\s|[—–])")
 PART = re.compile(r"^PART\s+([IVXLC]+|\d+)\b\s*[—–:.-]?\s*(.*)$", re.S)
@@ -575,6 +591,10 @@ class Drafting:
     # A section's number printed without its period opens that section where it is the one expected next and
     # its line is not indented (BARE_SECTION): calibrated on Nigeria's federal Acts only.
     bare_numbers: bool = False
+    # A section's number printed with a hyphen or a colon opens that section where the contents list it, it is the next
+    # they list and its line is not indented (LISTED_SECTION); one the contents list that is never opened, or that is
+    # numbered again after such a line opened it, is an error.
+    listed_numbers: bool = False
     # The line above or below the title that prints the Act's chapter in a revised edition, and the line that must
     # follow it: then it is a line of the title, never a chapter of the Act (Nigeria's "CHAPTER 424" above "LAWS OF
     # THE FEDERATION OF NIGERIA 1990"; Uganda's "CHAPTER 350" above "THE ACCESS TO ROADS ACT.").
@@ -1270,7 +1290,7 @@ DRAFTING = {
     ZA_CONSTITUTION: ZA_CONSTITUTION_DRAFTING,
     **{rules: GUIDANCE_DRAFTING for rules in GUIDANCE},
     ZA_INSTRUMENT: ZA_INSTRUMENT_DRAFTING,
-    NG_FEDERAL_ACT: NG,
+    NG_FEDERAL_ACT: replace(NG, listed_numbers=True),
     NG_FEDERAL_ACT_2: NG_2,
     NG_CONSTITUTION: NG_CONSTITUTION_DRAFTING,
     NG_DECREE: NG_DECREE_DRAFTING,
@@ -1791,6 +1811,8 @@ class ActBuilder(Builder):
         self.region_node: Node | None = None  # the open contents, preamble or notice
         self.stack: list[Node] = []  # open provisions, shallowest first
         self.awaiting_heading: Node | None = None  # a part or schedule whose heading may follow
+        # Sections a number printed with a hyphen or a colon opened (listed_section), each with its line.
+        self.listed_opened: list[tuple[str, Leaf]] = []
         self.last_section: tuple[int, str] | None = None
         self.counts: dict[str, int] = {}
         self.introduced: Node | None = None  # the provision whose words end by introducing a quotation
@@ -1981,7 +2003,11 @@ class ActBuilder(Builder):
             self.notes_to(node, heading=True)
             self.hold(node, index)
             return
-        if self.region in ("front", "contents", "preamble") and not self.body_starts(text, heading_unit):
+        if (
+            self.region in ("front", "contents", "preamble")
+            and not self.body_starts(text, heading_unit)
+            and not self.listed_first(leaf)
+        ):
             self.notes_to(self.region_node or self.root, False)
             self.hold(self.region_node or self.root, index)
             if self.region == "preamble" and drafting.enacting and drafting.enacting.match(text):
@@ -2193,6 +2219,10 @@ class ActBuilder(Builder):
             self.drafting.long_decimal_ends_contents and self.decimal(leaf.text)
         )
         if numbered and (
+            unit.get("notes") or (self.drafting.long_entry_ends_contents and len(leaf.text) > 150)
+        ):
+            return True
+        if self.listed_first(leaf) and (
             unit.get("notes") or (self.drafting.long_entry_ends_contents and len(leaf.text) > 150)
         ):
             return True
@@ -2596,6 +2626,8 @@ class ActBuilder(Builder):
         self.check_provisions()
         if self.drafting.unbroken:
             self.check_missing()
+        if self.drafting.listed_numbers:
+            self.check_listed()
         for node in self.root.walk():
             if node.kind == "contents_entry" and node.target not in self.locators:
                 self.issue(
@@ -2652,8 +2684,13 @@ class ActBuilder(Builder):
             section = PAREN_SECTION.match(text)  # "1)" under "B. Application for Licence"
         if section is None and level in (None, 0) and not in_schedule:
             section = self.bare_section(text)  # "148—(1) …", "262 The National Committee …"
+            if section is None:
+                section = self.listed_section(leaf)  # "12-(1) …", "15 - A certificate …", "18: (1) …"
         elif section is not None and isinstance(level, int) and level >= 1 and not in_schedule:
             self.indented_section(leaf, section)
+        elif section is None and isinstance(level, int) and level >= 1 and not in_schedule:
+            if indented := self.listed_line(leaf):
+                self.indented_section(leaf, indented)
         if heading and section and not in_schedule and self.late_heading(index, leaf, section):
             return
         decimal = None if section or level not in (None, 0) else self.decimal(text)
@@ -2800,6 +2837,93 @@ class ActBuilder(Builder):
             return None
         value, last = int(re.match(r"\d+", found.group(1)).group(0)), self.last_section
         return found if (0 < value - last[0] <= AHEAD if last else value == 1) else None
+
+    @staticmethod
+    def section_key(number: str) -> tuple[int, int, str]:
+        """A section's number in the order an Act prints them: 12, 12A, 12B, 13."""
+        found = re.match(r"(\d+)([A-Z]*)", number)
+        return int(found.group(1)), len(found.group(2)), found.group(2)
+
+    def listed_keys(self) -> set[tuple[int, int, str]]:
+        """The sections the contents list, a line that lost its full stop included (BARE_ENTRY)."""
+        keys = set()
+        for contents in (n for n in self.root.walk() if n.kind == "contents"):
+            for node in contents.walk():
+                if node.kind == "contents_entry":
+                    found = re.match(r"sec_(\d{1,3}[A-Z]{0,2})$", node.target or "")
+                    keys |= {self.section_key(found.group(1))} if found else set()
+                else:
+                    lines = (BARE_ENTRY.match(self.leaves[i].text) for i in node.leaves)
+                    keys |= {self.section_key(found.group(1)) for found in lines if found}
+        return keys
+
+    def listed_line(self, leaf: Leaf) -> re.Match | None:
+        """A line that opens with a number printed with a hyphen or a colon, where the family reads them."""
+        if not self.drafting.listed_numbers or leaf.role != "text":
+            return None
+        return LISTED_SECTION.match(leaf.text)
+
+    def listed_first(self, leaf: Leaf) -> bool:
+        """Whether a line opens the body as section 1 so printed ("1 - (1) …"), in an Act with no part before it."""
+        found = self.listed_line(leaf)
+        return bool(
+            found
+            and found.group(1) == "1"
+            and self.unit(leaf).get("level") in (None, 0)
+            and self.section_key("1") in self.listed_keys()
+        )
+
+    def listed_section(self, leaf: Leaf) -> re.Match | None:
+        """The section a number printed with a hyphen or a colon opens: the next one the contents list after the last
+        section opened, and no other, so that a page out of its place opens nothing (check_listed says so)."""
+        found = self.listed_line(leaf) if self.region == "body" else None
+        if not found:
+            return None
+        key, listed = self.section_key(found.group(1)), self.listed_keys()
+        last = self.section_key(self.last_section[1]) if self.last_section else None
+        expected = min((k for k in listed if k > last), default=None) if last else self.section_key("1")
+        if key not in listed or key != expected:
+            return None
+        self.listed_opened.append((f"sec_{slug(found.group(1))}", leaf))
+        return found
+
+    def check_listed(self) -> None:
+        """Errors for the lines LISTED_SECTION matches that did not settle: a section the contents list that no line
+        opened, its words read into another provision, or one numbered again after such a line opened it."""
+        listed = self.listed_keys()
+        for node in self.root.walk():
+            above, inside = node, set()
+            while above is not None:
+                inside.add(above.kind)
+                above = above.parent
+            if inside & {"contents", "schedule", "notice"}:
+                continue
+            for index in node.leaves:
+                leaf = self.leaves[index]
+                found = self.listed_line(leaf)
+                if (
+                    found
+                    and self.unit(leaf).get("level") in (None, 0)
+                    and self.section_key(found.group(1)) in listed
+                    and f"sec_{slug(found.group(1))}" not in self.locators
+                ):
+                    self.issue(
+                        "error",
+                        "section_out_of_place",
+                        leaf,
+                        f"“{leaf.text[:24]}…” opens section {found.group(1)}, which the contents list, but it was not "
+                        "the next one due: the pages may be out of order, a section before it may be missing, or a "
+                        "quotation may have lost its closing mark",
+                    )
+        for locator, leaf in self.listed_opened:
+            if f"{locator}_2" in self.locators:
+                self.issue(
+                    "error",
+                    "section_numbered_again",
+                    leaf,
+                    f"“{leaf.text[:24]}…” was read as {locator}, which is numbered again later: one of the two may "
+                    "be a note or quoted text",
+                )
 
     def indented_section(self, leaf: Leaf, section: re.Match) -> None:
         """Warn of a section's number on an indented line where it is the next section and the contents list it:
