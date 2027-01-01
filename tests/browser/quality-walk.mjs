@@ -62,9 +62,11 @@ try{
   await expect(page.locator("#toast")).toContainText("Choose the status, or say in the note");
 
   // A recorded change is read on a phone without moving the page sideways.
-  await page.getByLabel("Amending law, as cited").fill("Made-up Amendment Act, 2025");
-  await page.getByLabel(/Address of the amending law/).fill("https://made-up.test/act.pdf");
-  await page.getByLabel("Provisions changed",{exact:true}).fill("whole");
+  const form=page.locator(".later-act");
+  await form.getByRole("radio",{name:/itself$/}).check();
+  await form.getByLabel("Name",{exact:true}).fill("Made-up Amendment Act, 2025");
+  await form.getByLabel("Address of its text").fill("https://made-up.test/act.pdf");
+  await form.getByRole("group",{name:"Change 1"}).getByLabel("Section changed").fill("whole");
   await page.getByRole("button",{name:"Propose 1 change"}).click();
   await expect(page.locator("table.changes tbody tr")).toHaveCount(1);
   await page.setViewportSize({width:375,height:900});
@@ -73,7 +75,7 @@ try{
   // The change rows stay inside their card, and Details gives a title room to be read.
   for(const width of [1440,1100,375]){
     await page.setViewportSize({width,height:900});
-    const past=await page.locator(".batch-rows .batch-row").first().evaluate(row=>{
+    const past=await page.locator(".later-act fieldset").first().evaluate(row=>{
       const card=row.closest(".card").getBoundingClientRect();
       return [...row.querySelectorAll("*")].filter(e=>e.getBoundingClientRect().right>card.right).length;
     });
