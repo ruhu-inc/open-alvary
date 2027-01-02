@@ -406,3 +406,44 @@ def test_public_release_checks_the_exact_build_directory():
         < deploy.index("builds submit")
     )
     assert 'cd "$context"' in deploy
+
+
+# What only we know: a requirement's code, a plan's phase, a decision's date, a module of ours.
+OURS = re.compile(
+    r"\b(?!SHA-|UTF-)(?:OA-[A-Z]\d+|[A-Z]{2,5}-\d{2}|M\d{1,2}[a-z]?-\d{2}|D\d{1,2},)|\b[Pp]hase \d|-status plan"
+    r"|owner decision|\b(?:api|schema|rights|accounts|operations|workbench|retrieval)\.[a-z]+\b(?!\.)"
+)
+
+
+def described(node, at=""):
+    """Every description a reader of the reference, or an AI tool, is given."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in ("description", "summary") and isinstance(value, str):
+                yield at, value
+            yield from described(value, f"{at}/{key}")
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            yield from described(value, f"{at}/{index}")
+
+
+@pytest.mark.parametrize("served", [SPEC, TOOLS], ids=["REST", "MCP"])
+def test_no_description_carries_our_own_labels(served):
+    texts = list(described(served))
+    assert len(texts) > 100
+    addresses = re.compile(r"https?://\S+|\]\([^)]+\)")
+    found = {(at, m.group()) for at, text in texts for m in OURS.finditer(addresses.sub("", text))}
+    assert not found, sorted(found)
+
+
+def test_our_labels_are_known_when_seen():
+    for label in (
+        "(JUR-04, DAT-03)",
+        "(legal-status plan, Phase 2B)",
+        "(M11b-02)",
+        "(D2, 2026-12-06)",
+        "(api.applicable)",
+    ):
+        assert OURS.search(label), label
+    for fine in ("SHA-256 in UTF-8", "oa-receipt-2", "2026-01-01", "RFC 9457", "s. 41A"):
+        assert not OURS.search(fine), fine

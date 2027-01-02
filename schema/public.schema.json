@@ -2,7 +2,7 @@
   "$defs": {
     "AnchorView": {
       "additionalProperties": false,
-      "description": "One part of a text exactly (API-02 /anchors/{id}, DAT-06): its span, locator, hashes, offset unit,\ncitation and attribution, and the words of the span themselves.",
+      "description": "One part of a text exactly: its span, locator, hashes, offset unit, citation and attribution, and the\nwords of the span themselves.",
       "properties": {
         "anchor_id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -245,7 +245,7 @@
     },
     "Applicability": {
       "additionalProperties": false,
-      "description": "How a record relates to the law of a jurisdiction on a date (JUR-03, JUR-04), and what that rests on:\nthe reviewed memberships, the instrument's legal effect and the state's entry in the treaty's party\nlist. ``binds`` is ``bound``, ``not_bound`` or ``unknown``; whether the text is in force is\n``currentness``, a separate question. Never a decision of anyone's governing law.",
+      "description": "How a record relates to the law of a jurisdiction on a date, and what that rests on: the reviewed\nmemberships, the instrument's legal effect and the state's entry in the treaty's party list. ``binds`` is\n``bound``, ``not_bound`` or ``unknown``; whether the text is in force is ``currentness``, a separate\nquestion. Never a decision of anyone's governing law.",
       "properties": {
         "jurisdiction_id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -350,7 +350,7 @@
     },
     "ApplicableScope": {
       "additionalProperties": false,
-      "description": "The applicable-law scope a request asked for (``scope=applicable``) and the widening it applied, so\nthat nothing is widened silently (RSV-03): for a place within a country, the country (``within``) whose\nlaw it added whole and whose memberships and treaty consents it assessed; each body the country has a\nreviewed membership of, with whether it held on the date (only the law of bodies ``held`` was added),\nhow many records of regional bodies and treaties were admitted, and how many were left out, by\nrelation.",
+      "description": "The applicable-law scope a request asked for (``scope=applicable``) and the widening it applied, so\nthat nothing is widened silently: for a place within a country, the country (``within``) whose law it\nadded whole and whose memberships and treaty consents it assessed; each body the country has a reviewed\nmembership of, with whether it held on the date (only the law of bodies ``held`` was added), how many\nrecords of regional bodies and treaties were admitted, and how many were left out, by relation.",
       "properties": {
         "jurisdiction_id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -432,7 +432,7 @@
     },
     "AssertionReview": {
       "additionalProperties": false,
-      "description": "Who confirmed a judgment's citation, in what role and when: a structural review (the paragraph\ncites that record or part), which anyone can check against the text (EDT-01).",
+      "description": "Who confirmed a judgment's citation, in what role and when: a structural review (the paragraph cites\nthat record or part), which anyone can check against the text.",
       "properties": {
         "level": {
           "const": "structural",
@@ -577,7 +577,7 @@
     },
     "ChangesSummary": {
       "additionalProperties": false,
-      "description": "What later laws did to a record's words, before any part is read (legal-status plan, Phase 2B):\nhow many reviewed changes, the parts they touch, and how many no public text includes.",
+      "description": "What later laws did to a record's words, before any part is read: how many reviewed changes, the parts\nthey touch, and how many no public text includes.",
       "properties": {
         "total": {
           "minimum": 1,
@@ -969,7 +969,7 @@
     },
     "LinkedAct": {
       "additionalProperties": false,
-      "description": "A public record a checked link names (EDT-01), such as a national act that domesticates a treaty or\ntransposes a directive.",
+      "description": "A public record a checked link names, such as a national act that domesticates a treaty or transposes a\ndirective.",
       "properties": {
         "source_id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -1094,7 +1094,7 @@
     },
     "MembershipView": {
       "additionalProperties": false,
-      "description": "One reviewed membership of the African Union or a regional body (JUR-04): the member, the body, the\nfirst and last day it held (inclusive; no last day means it has not ended), each an EDTF date (a day,\na month, a year or a window) with its bounds, why it starts then (``basis``), the evidence, who\nreviewed it when, and its suspensions from participation, as context. Membership alone never applies\nthe body's treaties to the member; a suspension never ends it.",
+      "description": "One reviewed membership of the African Union or a regional body: the member, the body, the first and\nlast day it held (inclusive; no last day means it has not ended), each an EDTF date (a day, a month, a\nyear or a window) with its bounds, why it starts then (``basis``), the evidence, who reviewed it when, and\nits suspensions from participation, as context. Membership alone never applies the body's treaties to the\nmember; a suspension never ends it.",
       "properties": {
         "id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -1473,7 +1473,7 @@
     },
     "ProvisionMatch": {
       "additionalProperties": false,
-      "description": "One part of a public text that a pinpoint names (API-04 provision lookup): its anchor, locator and\nexact span. /anchors/{anchor_id} gives its words.",
+      "description": "One part of a public text that a pinpoint names: its anchor, locator and exact span.\n/anchors/{anchor_id} gives its words.",
       "properties": {
         "anchor_id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -1656,7 +1656,7 @@
     },
     "RegionalView": {
       "additionalProperties": false,
-      "description": "A regional instrument's legal effect, as its reviewed record states it (JUR-04, DAT-03).",
+      "description": "A regional instrument's legal effect, as its reviewed record states it.",
       "properties": {
         "organ": {
           "title": "Organ",
@@ -1904,7 +1904,7 @@
     },
     "RightsHistory": {
       "additionalProperties": false,
-      "description": "Every revision of a record's rights record, newest first, never edited (OA-R1).",
+      "description": "Every revision of a record's rights record, newest first, never edited.",
       "properties": {
         "source_id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -2671,7 +2671,7 @@
     },
     "StructurePage": {
       "additionalProperties": false,
-      "description": "A page of one text version's structure in document order (API-02 /versions/{id}/structure).",
+      "description": "A page of one text version's structure in document order.",
       "properties": {
         "version_id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -2831,7 +2831,7 @@
     },
     "TextHit": {
       "additionalProperties": false,
-      "description": "One passage of a published text that matches a search (OA-S1, RET-03): the part it is in, a\nsnippet of exact canonical bytes with its terms marked, and what quoting it asks for.",
+      "description": "One passage of a published text that matches a search: the part it is in, a snippet of exact canonical\nbytes with its terms marked, and what quoting it asks for.",
       "properties": {
         "anchor_id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -3114,7 +3114,7 @@
     },
     "TextSearchPage": {
       "additionalProperties": false,
-      "description": "A page of a search over published texts' provisions (OA-S1). ``status`` tells no result apart from\na scope with no published text and from a search that could not run.",
+      "description": "A page of a search over published texts' provisions. ``status`` tells no result apart from a scope with\nno published text and from a search that could not run.",
       "properties": {
         "status": {
           "enum": [
@@ -3235,7 +3235,7 @@
     },
     "TreatyPartyView": {
       "additionalProperties": false,
-      "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked\nlink records as domesticating the treaty. Signature alone never binds (COR-01).",
+      "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked link\nrecords as domesticating the treaty. Signature alone never binds.",
       "properties": {
         "party": {
           "title": "Party",
@@ -3327,7 +3327,7 @@
     },
     "TreatyView": {
       "additionalProperties": false,
-      "description": "A treaty's status, as its reviewed record states it (JUR-04, DAT-03). ``parties`` is on the record\nand its anchors, never on an evidence unit; an empty list means none is recorded, never none exists.\nBeside it, the date the list is complete as of and where that is shown, when recorded: without it, a\nstate missing from the list is unknown, never not a party.",
+      "description": "A treaty's status, as its reviewed record states it. ``parties`` is on the record and its anchors,\nnever on an evidence unit; an empty list means none is recorded, never none exists. Beside it, the date\nthe list is complete as of and where that is shown, when recorded: without it, a state missing from the\nlist is unknown, never not a party.",
       "properties": {
         "adopted_by": {
           "anyOf": [
@@ -3418,7 +3418,7 @@
     },
     "UnappliedChange": {
       "additionalProperties": false,
-      "description": "A reviewed change by a later law that reaches the part read and that the text served may not include\n(legal-status plan, Phase 2B): it may affect the part, a part inside it, its numbering or a part next to\nit. A repealed part may no longer be in force, and the words of any other changed part may not be\ncurrent. Read the amending words (``amending_anchor_id``) or every change (get_legal_changes) before\nrelying on the part, and tell the user.",
+      "description": "A reviewed change by a later law that reaches the part read and that the text served may not include:\nit may affect the part, a part inside it, its numbering or a part next to it. A repealed part may no\nlonger be in force, and the words of any other changed part may not be current. Read the amending words\n(``amending_anchor_id``) or every change (get_legal_changes) before relying on the part, and tell the\nuser.",
       "properties": {
         "event_id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -3650,7 +3650,7 @@
     },
     "VersionSelection": {
       "additionalProperties": false,
-      "description": "Which text a date and a language select (API-02, OA-T3): one, alternatives with the reason, or\nnone. Never an arbitrary preference: a text with no effective date is never taken to be in force.",
+      "description": "Which text a date and a language select: one, alternatives with the reason, or none. Never an arbitrary\npreference: a text with no effective date is never taken to be in force.",
       "properties": {
         "status": {
           "enum": [

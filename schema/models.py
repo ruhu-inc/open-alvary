@@ -154,9 +154,10 @@ class LanguageRule(Model):
         return self
 
 
+# As schema.record.Dated.
 class StatedDate(Model):
-    """A reviewed date as its record gives it (schema.record.Dated): the date, how precise it is, and as
-    printed when the record keeps that. A date with no normalised value is never compared."""
+    """A reviewed date as its record gives it: the date, how precise it is, and as printed when the record
+    keeps that. A date with no normalised value is never compared."""
 
     value: date | None = None
     precision: Literal["day", "month", "year"] = "day"

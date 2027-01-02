@@ -1664,7 +1664,7 @@
     },
     "StatedDate": {
       "additionalProperties": false,
-      "description": "A reviewed date as its record gives it (schema.record.Dated): the date, how precise it is, and as\nprinted when the record keeps that. A date with no normalised value is never compared.",
+      "description": "A reviewed date as its record gives it: the date, how precise it is, and as printed when the record\nkeeps that. A date with no normalised value is never compared.",
       "properties": {
         "value": {
           "anyOf": [

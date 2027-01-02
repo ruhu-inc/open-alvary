@@ -61,7 +61,7 @@
       "$defs": {
         "Receipt": {
           "additionalProperties": true,
-          "description": "Signed deterministic verification receipt: oa-receipt-1, or oa-receipt-2 when the part checked\ncarries later changes its text may not include (legal-status plan, Phase 2B; DAT-08: a new major\nversion, so a verifier of oa-receipt-1 never reads such a receipt as current wording).",
+          "description": "Signed deterministic verification receipt: oa-receipt-1, or oa-receipt-2 when the part checked carries\nlater changes its text may not include (a new major version, so a verifier of oa-receipt-1 never reads\nsuch a receipt as current wording).",
           "properties": {
             "schema_version": {
               "default": "oa-receipt-1",
@@ -827,7 +827,7 @@
       "$defs": {
         "Applicability": {
           "additionalProperties": true,
-          "description": "How a record relates to the law of a jurisdiction on a date (JUR-03, JUR-04), and what that rests on:\nthe reviewed memberships, the instrument's legal effect and the state's entry in the treaty's party\nlist. ``binds`` is ``bound``, ``not_bound`` or ``unknown``; whether the text is in force is\n``currentness``, a separate question. Never a decision of anyone's governing law.",
+          "description": "How a record relates to the law of a jurisdiction on a date, and what that rests on: the reviewed\nmemberships, the instrument's legal effect and the state's entry in the treaty's party list. ``binds`` is\n``bound``, ``not_bound`` or ``unknown``; whether the text is in force is ``currentness``, a separate\nquestion. Never a decision of anyone's governing law.",
           "properties": {
             "jurisdiction_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -932,7 +932,7 @@
         },
         "CheckResult": {
           "additionalProperties": true,
-          "description": "What became of a cited part: ``unchanged``; ``newer_version`` (a later text of the same expression,\nwith the same locator's anchor there and whether its words are identical); ``span_mismatch`` (the\nhash sent is not this part's); ``unavailable`` (not public now, or never: not told apart); or, only\nfor a keyed caller, ``withdrawn`` (its text was public and was withdrawn for a reason that may be\ntold; owner decision, 2026-10-22), and for every caller ``withdrawn`` with ``reason_code`` ``merged``\nand ``merged_into`` where its record was merged into another that is public (D2, 2026-12-06). Asked with a jurisdiction, ``applicability`` says whether the\nrecord binds there on the date (api.applicable).",
+          "description": "What became of a cited part: ``unchanged``; ``newer_version`` (a later text of the same expression,\nwith the same locator's anchor there and whether its words are identical); ``span_mismatch`` (the hash\nsent is not this part's); ``unavailable`` (not public now, or never: not told apart); or, only for a keyed\ncaller, ``withdrawn`` (its text was public and was withdrawn for a reason that may be told), and for every\ncaller ``withdrawn`` with ``reason_code`` ``merged`` and ``merged_into`` where its record was merged into\nanother that is public. Asked with a jurisdiction, ``applicability`` says whether the record binds there\non the date.",
           "properties": {
             "index": {
               "minimum": 0,
@@ -1111,7 +1111,7 @@
         },
         "Currentness": {
           "additionalProperties": true,
-          "description": "Whether a part was in force at a date (RSV-08, IDT-03). ``basis`` says what the state rests on:\nreviewed events covering this provision (``provision``), only the record's status for its whole text\n(``record``), or nothing (``none``). A record-level state is never a claim about one provision.",
+          "description": "Whether a part was in force at a date. ``basis`` says what the state rests on: reviewed events covering\nthis provision (``provision``), only the record's status for its whole text (``record``), or nothing\n(``none``). A record-level state is never a claim about one provision.",
           "properties": {
             "state": {
               "enum": [
@@ -1183,7 +1183,7 @@
         },
         "LinkedAct": {
           "additionalProperties": true,
-          "description": "A public record a checked link names (EDT-01), such as a national act that domesticates a treaty or\ntransposes a directive.",
+          "description": "A public record a checked link names, such as a national act that domesticates a treaty or transposes a\ndirective.",
           "properties": {
             "source_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -1260,7 +1260,7 @@
         },
         "RegionalView": {
           "additionalProperties": true,
-          "description": "A regional instrument's legal effect, as its reviewed record states it (JUR-04, DAT-03).",
+          "description": "A regional instrument's legal effect, as its reviewed record states it.",
           "properties": {
             "organ": {
               "title": "Organ",
@@ -1351,7 +1351,7 @@
         },
         "TreatyPartyView": {
           "additionalProperties": true,
-          "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked\nlink records as domesticating the treaty. Signature alone never binds (COR-01).",
+          "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked link\nrecords as domesticating the treaty. Signature alone never binds.",
           "properties": {
             "party": {
               "title": "Party",
@@ -1443,7 +1443,7 @@
         },
         "UnappliedChange": {
           "additionalProperties": true,
-          "description": "A reviewed change by a later law that reaches the part read and that the text served may not include\n(legal-status plan, Phase 2B): it may affect the part, a part inside it, its numbering or a part next to\nit. A repealed part may no longer be in force, and the words of any other changed part may not be\ncurrent. Read the amending words (``amending_anchor_id``) or every change (get_legal_changes) before\nrelying on the part, and tell the user.",
+          "description": "A reviewed change by a later law that reaches the part read and that the text served may not include:\nit may affect the part, a part inside it, its numbering or a part next to it. A repealed part may no\nlonger be in force, and the words of any other changed part may not be current. Read the amending words\n(``amending_anchor_id``) or every change (get_legal_changes) before relying on the part, and tell the\nuser.",
           "properties": {
             "event_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -1745,7 +1745,7 @@
         },
         "LinkedAct": {
           "additionalProperties": true,
-          "description": "A public record a checked link names (EDT-01), such as a national act that domesticates a treaty or\ntransposes a directive.",
+          "description": "A public record a checked link names, such as a national act that domesticates a treaty or transposes a\ndirective.",
           "properties": {
             "source_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -1790,7 +1790,7 @@
         },
         "RegionalView": {
           "additionalProperties": true,
-          "description": "A regional instrument's legal effect, as its reviewed record states it (JUR-04, DAT-03).",
+          "description": "A regional instrument's legal effect, as its reviewed record states it.",
           "properties": {
             "organ": {
               "title": "Organ",
@@ -1881,7 +1881,7 @@
         },
         "TreatyPartyView": {
           "additionalProperties": true,
-          "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked\nlink records as domesticating the treaty. Signature alone never binds (COR-01).",
+          "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked link\nrecords as domesticating the treaty. Signature alone never binds.",
           "properties": {
             "party": {
               "title": "Party",
@@ -1973,7 +1973,7 @@
         },
         "TreatyView": {
           "additionalProperties": true,
-          "description": "A treaty's status, as its reviewed record states it (JUR-04, DAT-03). ``parties`` is on the record\nand its anchors, never on an evidence unit; an empty list means none is recorded, never none exists.\nBeside it, the date the list is complete as of and where that is shown, when recorded: without it, a\nstate missing from the list is unknown, never not a party.",
+          "description": "A treaty's status, as its reviewed record states it. ``parties`` is on the record and its anchors,\nnever on an evidence unit; an empty list means none is recorded, never none exists. Beside it, the date\nthe list is complete as of and where that is shown, when recorded: without it, a state missing from the\nlist is unknown, never not a party.",
           "properties": {
             "adopted_by": {
               "anyOf": [
@@ -2064,7 +2064,7 @@
         },
         "UnappliedChange": {
           "additionalProperties": true,
-          "description": "A reviewed change by a later law that reaches the part read and that the text served may not include\n(legal-status plan, Phase 2B): it may affect the part, a part inside it, its numbering or a part next to\nit. A repealed part may no longer be in force, and the words of any other changed part may not be\ncurrent. Read the amending words (``amending_anchor_id``) or every change (get_legal_changes) before\nrelying on the part, and tell the user.",
+          "description": "A reviewed change by a later law that reaches the part read and that the text served may not include:\nit may affect the part, a part inside it, its numbering or a part next to it. A repealed part may no\nlonger be in force, and the words of any other changed part may not be current. Read the amending words\n(``amending_anchor_id``) or every change (get_legal_changes) before relying on the part, and tell the\nuser.",
           "properties": {
             "event_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -2244,7 +2244,7 @@
         }
       },
       "additionalProperties": true,
-      "description": "One part of a text exactly (API-02 /anchors/{id}, DAT-06): its span, locator, hashes, offset unit,\ncitation and attribution, and the words of the span themselves.",
+      "description": "One part of a text exactly: its span, locator, hashes, offset unit, citation and attribution, and the\nwords of the span themselves.",
       "properties": {
         "anchor_id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -2866,7 +2866,7 @@
         },
         "LegalChangeView": {
           "additionalProperties": true,
-          "description": "One reviewed change by a later law to a record's words (legal-status plan, Phase 2B), with whether\neach of its published texts includes it. ``on_words_put_in``: the later law changed another law, in\nwords this record had put there; this record's own text did not change.",
+          "description": "One reviewed change by a later law to a record's words, with whether each of its published texts\nincludes it. ``on_words_put_in``: the later law changed another law, in words this record had put there;\nthis record's own text did not change.",
           "properties": {
             "event_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -3313,7 +3313,7 @@
       "$defs": {
         "AssertionReview": {
           "additionalProperties": true,
-          "description": "Who confirmed a judgment's citation, in what role and when: a structural review (the paragraph\ncites that record or part), which anyone can check against the text (EDT-01).",
+          "description": "Who confirmed a judgment's citation, in what role and when: a structural review (the paragraph cites\nthat record or part), which anyone can check against the text.",
           "properties": {
             "level": {
               "const": "structural",
@@ -3749,7 +3749,7 @@
         },
         "ChangesSummary": {
           "additionalProperties": true,
-          "description": "What later laws did to a record's words, before any part is read (legal-status plan, Phase 2B):\nhow many reviewed changes, the parts they touch, and how many no public text includes.",
+          "description": "What later laws did to a record's words, before any part is read: how many reviewed changes, the parts\nthey touch, and how many no public text includes.",
           "properties": {
             "total": {
               "minimum": 1,
@@ -3971,7 +3971,7 @@
         },
         "LinkedAct": {
           "additionalProperties": true,
-          "description": "A public record a checked link names (EDT-01), such as a national act that domesticates a treaty or\ntransposes a directive.",
+          "description": "A public record a checked link names, such as a national act that domesticates a treaty or transposes a\ndirective.",
           "properties": {
             "source_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -4341,7 +4341,7 @@
         },
         "RegionalView": {
           "additionalProperties": true,
-          "description": "A regional instrument's legal effect, as its reviewed record states it (JUR-04, DAT-03).",
+          "description": "A regional instrument's legal effect, as its reviewed record states it.",
           "properties": {
             "organ": {
               "title": "Organ",
@@ -4400,7 +4400,7 @@
         },
         "SeriesRef": {
           "additionalProperties": true,
-          "description": "The series a publication belongs to (M11b-02): a gazette or journal as a publication with an\nidentity of its own, under the name it goes by now.",
+          "description": "The series a publication belongs to: a gazette or journal as a publication with an identity of its own,\nunder the name it goes by now.",
           "properties": {
             "id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -4433,7 +4433,7 @@
         },
         "StatedDate": {
           "additionalProperties": true,
-          "description": "A reviewed date as its record gives it (schema.record.Dated): the date, how precise it is, and as\nprinted when the record keeps that. A date with no normalised value is never compared.",
+          "description": "A reviewed date as its record gives it: the date, how precise it is, and as printed when the record\nkeeps that. A date with no normalised value is never compared.",
           "properties": {
             "value": {
               "anyOf": [
@@ -4520,7 +4520,7 @@
         },
         "TreatyPartyView": {
           "additionalProperties": true,
-          "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked\nlink records as domesticating the treaty. Signature alone never binds (COR-01).",
+          "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked link\nrecords as domesticating the treaty. Signature alone never binds.",
           "properties": {
             "party": {
               "title": "Party",
@@ -4612,7 +4612,7 @@
         },
         "TreatyView": {
           "additionalProperties": true,
-          "description": "A treaty's status, as its reviewed record states it (JUR-04, DAT-03). ``parties`` is on the record\nand its anchors, never on an evidence unit; an empty list means none is recorded, never none exists.\nBeside it, the date the list is complete as of and where that is shown, when recorded: without it, a\nstate missing from the list is unknown, never not a party.",
+          "description": "A treaty's status, as its reviewed record states it. ``parties`` is on the record and its anchors,\nnever on an evidence unit; an empty list means none is recorded, never none exists. Beside it, the date\nthe list is complete as of and where that is shown, when recorded: without it, a state missing from the\nlist is unknown, never not a party.",
           "properties": {
             "adopted_by": {
               "anyOf": [
@@ -4703,7 +4703,7 @@
         }
       },
       "additionalProperties": true,
-      "description": "One record, as its own answer gives it (M11b-02): a record in a list, a search or a citation's\nmatches is a SourceView, and never says where it was published.",
+      "description": "One record, as its own answer gives it: a record in a list, a search or a citation's matches is a\nSourceView, and never says where it was published.",
       "properties": {
         "id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -5412,7 +5412,7 @@
         },
         "ExpressionView": {
           "additionalProperties": true,
-          "description": "One language edition of a record (API-02 expressions): its public texts, the one to read when no\ndate is given, and what the edition is worth as law as its record states it, with where; ``unknown``\nwhen the record states nothing. A preferred text is a reading default, never a claim of authority.",
+          "description": "One language edition of a record: its public texts, the one to read when no date is given, and what the\nedition is worth as law as its record states it, with where; ``unknown`` when the record states nothing. A\npreferred text is a reading default, never a claim of authority.",
           "properties": {
             "expression_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -5497,7 +5497,7 @@
         },
         "LanguageRuleView": {
           "additionalProperties": true,
-          "description": "The instrument's own rule for divergence between its language versions (LNG-03, DAT-07), as its\nrecord states it: ``stated``, with the rule, the language whose version prevails when it names one,\nwhere it is stated and the evidence; ``not_stated``, the reviewed copy states none;\n``not_applicable``; or ``unknown``, nothing is recorded.",
+          "description": "The instrument's own rule for divergence between its language versions, as its record states it:\n``stated``, with the rule, the language whose version prevails when it names one, where it is stated and\nthe evidence; ``not_stated``, the reviewed copy states none; ``not_applicable``; or ``unknown``, nothing\nis recorded.",
           "properties": {
             "status": {
               "enum": [
@@ -5695,7 +5695,7 @@
         },
         "ChangesSummary": {
           "additionalProperties": true,
-          "description": "What later laws did to a record's words, before any part is read (legal-status plan, Phase 2B):\nhow many reviewed changes, the parts they touch, and how many no public text includes.",
+          "description": "What later laws did to a record's words, before any part is read: how many reviewed changes, the parts\nthey touch, and how many no public text includes.",
           "properties": {
             "total": {
               "minimum": 1,
@@ -5731,7 +5731,7 @@
         },
         "LinkedAct": {
           "additionalProperties": true,
-          "description": "A public record a checked link names (EDT-01), such as a national act that domesticates a treaty or\ntransposes a directive.",
+          "description": "A public record a checked link names, such as a national act that domesticates a treaty or transposes a\ndirective.",
           "properties": {
             "source_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -5840,7 +5840,7 @@
         },
         "ProvisionMatch": {
           "additionalProperties": true,
-          "description": "One part of a public text that a pinpoint names (API-04 provision lookup): its anchor, locator and\nexact span. /anchors/{anchor_id} gives its words.",
+          "description": "One part of a public text that a pinpoint names: its anchor, locator and exact span.\n/anchors/{anchor_id} gives its words.",
           "properties": {
             "anchor_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -5974,7 +5974,7 @@
         },
         "RegionalView": {
           "additionalProperties": true,
-          "description": "A regional instrument's legal effect, as its reviewed record states it (JUR-04, DAT-03).",
+          "description": "A regional instrument's legal effect, as its reviewed record states it.",
           "properties": {
             "organ": {
               "title": "Organ",
@@ -6333,7 +6333,7 @@
         },
         "TreatyPartyView": {
           "additionalProperties": true,
-          "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked\nlink records as domesticating the treaty. Signature alone never binds (COR-01).",
+          "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked link\nrecords as domesticating the treaty. Signature alone never binds.",
           "properties": {
             "party": {
               "title": "Party",
@@ -6425,7 +6425,7 @@
         },
         "TreatyView": {
           "additionalProperties": true,
-          "description": "A treaty's status, as its reviewed record states it (JUR-04, DAT-03). ``parties`` is on the record\nand its anchors, never on an evidence unit; an empty list means none is recorded, never none exists.\nBeside it, the date the list is complete as of and where that is shown, when recorded: without it, a\nstate missing from the list is unknown, never not a party.",
+          "description": "A treaty's status, as its reviewed record states it. ``parties`` is on the record and its anchors,\nnever on an evidence unit; an empty list means none is recorded, never none exists. Beside it, the date\nthe list is complete as of and where that is shown, when recorded: without it, a state missing from the\nlist is unknown, never not a party.",
           "properties": {
             "adopted_by": {
               "anyOf": [
@@ -6630,7 +6630,7 @@
       "$defs": {
         "Applicability": {
           "additionalProperties": true,
-          "description": "How a record relates to the law of a jurisdiction on a date (JUR-03, JUR-04), and what that rests on:\nthe reviewed memberships, the instrument's legal effect and the state's entry in the treaty's party\nlist. ``binds`` is ``bound``, ``not_bound`` or ``unknown``; whether the text is in force is\n``currentness``, a separate question. Never a decision of anyone's governing law.",
+          "description": "How a record relates to the law of a jurisdiction on a date, and what that rests on: the reviewed\nmemberships, the instrument's legal effect and the state's entry in the treaty's party list. ``binds`` is\n``bound``, ``not_bound`` or ``unknown``; whether the text is in force is ``currentness``, a separate\nquestion. Never a decision of anyone's governing law.",
           "properties": {
             "jurisdiction_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -6735,7 +6735,7 @@
         },
         "ApplicableScope": {
           "additionalProperties": true,
-          "description": "The applicable-law scope a request asked for (``scope=applicable``) and the widening it applied, so\nthat nothing is widened silently (RSV-03): for a place within a country, the country (``within``) whose\nlaw it added whole and whose memberships and treaty consents it assessed; each body the country has a\nreviewed membership of, with whether it held on the date (only the law of bodies ``held`` was added),\nhow many records of regional bodies and treaties were admitted, and how many were left out, by\nrelation.",
+          "description": "The applicable-law scope a request asked for (``scope=applicable``) and the widening it applied, so\nthat nothing is widened silently: for a place within a country, the country (``within``) whose law it\nadded whole and whose memberships and treaty consents it assessed; each body the country has a reviewed\nmembership of, with whether it held on the date (only the law of bodies ``held`` was added), how many\nrecords of regional bodies and treaties were admitted, and how many were left out, by relation.",
           "properties": {
             "jurisdiction_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -6948,7 +6948,7 @@
         },
         "Currentness": {
           "additionalProperties": true,
-          "description": "Whether a part was in force at a date (RSV-08, IDT-03). ``basis`` says what the state rests on:\nreviewed events covering this provision (``provision``), only the record's status for its whole text\n(``record``), or nothing (``none``). A record-level state is never a claim about one provision.",
+          "description": "Whether a part was in force at a date. ``basis`` says what the state rests on: reviewed events covering\nthis provision (``provision``), only the record's status for its whole text (``record``), or nothing\n(``none``). A record-level state is never a claim about one provision.",
           "properties": {
             "state": {
               "enum": [
@@ -7020,7 +7020,7 @@
         },
         "EvidenceAuthority": {
           "additionalProperties": true,
-          "description": "The inputs to the authority signals (RSV-05): the instrument's place in its jurisdiction's\nhierarchy (0 is highest), and for decisions the court's relation to the queried jurisdiction's\ncourts generally (on the question's matter, where it is known), with the court and its bearing on\nother courts as its register records them.",
+          "description": "The inputs to the authority signals: the instrument's place in its jurisdiction's hierarchy (0 is\nhighest), and for decisions the court's relation to the queried jurisdiction's courts generally (on the\nquestion's matter, where it is known), with the court and its bearing on other courts as its register\nrecords them.",
           "properties": {
             "document_type": {
               "title": "Document Type",
@@ -7265,7 +7265,7 @@
         },
         "EvidenceCourt": {
           "additionalProperties": true,
-          "description": "For a decision: its court in the court register that answers for the jurisdiction asked about\n(CPR-04), with the court's own review, and how its decisions bear on other courts on the date assessed.\n``bears_on`` lists only reviewed relations: nothing is guessed.",
+          "description": "For a decision: its court in the court register that answers for the jurisdiction asked about, with the\ncourt's own review, and how its decisions bear on other courts on the date assessed. ``bears_on`` lists\nonly reviewed relations: nothing is guessed.",
           "properties": {
             "id": {
               "title": "Id",
@@ -7394,7 +7394,7 @@
         },
         "EvidenceDefinition": {
           "additionalProperties": true,
-          "description": "A definition in force for a term the unit uses (RSV-06, derived): its exact words and span.",
+          "description": "A definition in force for a term the unit uses (derived): its exact words and span.",
           "properties": {
             "term": {
               "title": "Term",
@@ -7564,7 +7564,7 @@
         },
         "EvidenceReference": {
           "additionalProperties": true,
-          "description": "A provision of the same text that the unit refers to by number (RSV-06, derived).",
+          "description": "A provision of the same text that the unit refers to by number (derived).",
           "properties": {
             "pinpoint": {
               "title": "Pinpoint",
@@ -7656,7 +7656,7 @@
         },
         "EvidenceUnit": {
           "additionalProperties": true,
-          "description": "One unit of legal evidence (RSV-07): which part of which published text, its exact words (or an\nexcerpt within the byte budget), the hashes to check them, where it is in the original file and\nwhere to read it, what quoting asks for, whether it was in force, and why it ranks where it does.",
+          "description": "One unit of legal evidence: which part of which published text, its exact words (or an excerpt within\nthe byte budget), the hashes to check them, where it is in the original file and where to read it, what\nquoting asks for, whether it was in force, and why it ranks where it does.",
           "properties": {
             "anchor_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -8015,7 +8015,7 @@
         },
         "LinkedAct": {
           "additionalProperties": true,
-          "description": "A public record a checked link names (EDT-01), such as a national act that domesticates a treaty or\ntransposes a directive.",
+          "description": "A public record a checked link names, such as a national act that domesticates a treaty or transposes a\ndirective.",
           "properties": {
             "source_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -8125,7 +8125,7 @@
         },
         "RankingExplanation": {
           "additionalProperties": true,
-          "description": "Why a unit is where it is (RSV-05): the route, each arm's rank, the fused score, the band, the\nsignals applied and any diversification. Mechanical, never a legal justification.",
+          "description": "Why a unit is where it is: the route, each arm's rank, the fused score, the band, the signals applied\nand any diversification. Mechanical, never a legal justification.",
           "properties": {
             "position": {
               "minimum": 1,
@@ -8224,7 +8224,7 @@
         },
         "RankingSignal": {
           "additionalProperties": true,
-          "description": "One documented signal that moved a unit (RSV-05), with its value and effect.",
+          "description": "One documented signal that moved a unit, with its value and effect.",
           "properties": {
             "name": {
               "enum": [
@@ -8257,7 +8257,7 @@
         },
         "RegionalView": {
           "additionalProperties": true,
-          "description": "A regional instrument's legal effect, as its reviewed record states it (JUR-04, DAT-03).",
+          "description": "A regional instrument's legal effect, as its reviewed record states it.",
           "properties": {
             "organ": {
               "title": "Organ",
@@ -8348,7 +8348,7 @@
         },
         "TreatyPartyView": {
           "additionalProperties": true,
-          "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked\nlink records as domesticating the treaty. Signature alone never binds (COR-01).",
+          "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked link\nrecords as domesticating the treaty. Signature alone never binds.",
           "properties": {
             "party": {
               "title": "Party",
@@ -8440,7 +8440,7 @@
         },
         "TreatyView": {
           "additionalProperties": true,
-          "description": "A treaty's status, as its reviewed record states it (JUR-04, DAT-03). ``parties`` is on the record\nand its anchors, never on an evidence unit; an empty list means none is recorded, never none exists.\nBeside it, the date the list is complete as of and where that is shown, when recorded: without it, a\nstate missing from the list is unknown, never not a party.",
+          "description": "A treaty's status, as its reviewed record states it. ``parties`` is on the record and its anchors,\nnever on an evidence unit; an empty list means none is recorded, never none exists. Beside it, the date\nthe list is complete as of and where that is shown, when recorded: without it, a state missing from the\nlist is unknown, never not a party.",
           "properties": {
             "adopted_by": {
               "anyOf": [
@@ -8531,7 +8531,7 @@
         },
         "UnappliedChange": {
           "additionalProperties": true,
-          "description": "A reviewed change by a later law that reaches the part read and that the text served may not include\n(legal-status plan, Phase 2B): it may affect the part, a part inside it, its numbering or a part next to\nit. A repealed part may no longer be in force, and the words of any other changed part may not be\ncurrent. Read the amending words (``amending_anchor_id``) or every change (get_legal_changes) before\nrelying on the part, and tell the user.",
+          "description": "A reviewed change by a later law that reaches the part read and that the text served may not include:\nit may affect the part, a part inside it, its numbering or a part next to it. A repealed part may no\nlonger be in force, and the words of any other changed part may not be current. Read the amending words\n(``amending_anchor_id``) or every change (get_legal_changes) before relying on the part, and tell the\nuser.",
           "properties": {
             "event_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -8711,7 +8711,7 @@
         }
       },
       "additionalProperties": true,
-      "description": "The retrieval service's answer (RSV-07): ordered evidence a generator can cite, with everything\nneeded to check it and the revisions it depends on. Never a generated answer.",
+      "description": "The retrieval service's answer: ordered evidence a generator can cite, with everything needed to check\nit and the revisions it depends on. Never a generated answer.",
       "properties": {
         "schema_version": {
           "const": "oa-evidence-1",
@@ -8890,7 +8890,7 @@
         },
         "ChangesSummary": {
           "additionalProperties": true,
-          "description": "What later laws did to a record's words, before any part is read (legal-status plan, Phase 2B):\nhow many reviewed changes, the parts they touch, and how many no public text includes.",
+          "description": "What later laws did to a record's words, before any part is read: how many reviewed changes, the parts\nthey touch, and how many no public text includes.",
           "properties": {
             "total": {
               "minimum": 1,
@@ -8926,7 +8926,7 @@
         },
         "LinkedAct": {
           "additionalProperties": true,
-          "description": "A public record a checked link names (EDT-01), such as a national act that domesticates a treaty or\ntransposes a directive.",
+          "description": "A public record a checked link names, such as a national act that domesticates a treaty or transposes a\ndirective.",
           "properties": {
             "source_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -8971,7 +8971,7 @@
         },
         "RegionalView": {
           "additionalProperties": true,
-          "description": "A regional instrument's legal effect, as its reviewed record states it (JUR-04, DAT-03).",
+          "description": "A regional instrument's legal effect, as its reviewed record states it.",
           "properties": {
             "organ": {
               "title": "Organ",
@@ -9330,7 +9330,7 @@
         },
         "TreatyPartyView": {
           "additionalProperties": true,
-          "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked\nlink records as domesticating the treaty. Signature alone never binds (COR-01).",
+          "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked link\nrecords as domesticating the treaty. Signature alone never binds.",
           "properties": {
             "party": {
               "title": "Party",
@@ -9422,7 +9422,7 @@
         },
         "TreatyView": {
           "additionalProperties": true,
-          "description": "A treaty's status, as its reviewed record states it (JUR-04, DAT-03). ``parties`` is on the record\nand its anchors, never on an evidence unit; an empty list means none is recorded, never none exists.\nBeside it, the date the list is complete as of and where that is shown, when recorded: without it, a\nstate missing from the list is unknown, never not a party.",
+          "description": "A treaty's status, as its reviewed record states it. ``parties`` is on the record and its anchors,\nnever on an evidence unit; an empty list means none is recorded, never none exists. Beside it, the date\nthe list is complete as of and where that is shown, when recorded: without it, a state missing from the\nlist is unknown, never not a party.",
           "properties": {
             "adopted_by": {
               "anyOf": [
@@ -9615,7 +9615,7 @@
       "$defs": {
         "Applicability": {
           "additionalProperties": true,
-          "description": "How a record relates to the law of a jurisdiction on a date (JUR-03, JUR-04), and what that rests on:\nthe reviewed memberships, the instrument's legal effect and the state's entry in the treaty's party\nlist. ``binds`` is ``bound``, ``not_bound`` or ``unknown``; whether the text is in force is\n``currentness``, a separate question. Never a decision of anyone's governing law.",
+          "description": "How a record relates to the law of a jurisdiction on a date, and what that rests on: the reviewed\nmemberships, the instrument's legal effect and the state's entry in the treaty's party list. ``binds`` is\n``bound``, ``not_bound`` or ``unknown``; whether the text is in force is ``currentness``, a separate\nquestion. Never a decision of anyone's governing law.",
           "properties": {
             "jurisdiction_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -9720,7 +9720,7 @@
         },
         "ApplicableScope": {
           "additionalProperties": true,
-          "description": "The applicable-law scope a request asked for (``scope=applicable``) and the widening it applied, so\nthat nothing is widened silently (RSV-03): for a place within a country, the country (``within``) whose\nlaw it added whole and whose memberships and treaty consents it assessed; each body the country has a\nreviewed membership of, with whether it held on the date (only the law of bodies ``held`` was added),\nhow many records of regional bodies and treaties were admitted, and how many were left out, by\nrelation.",
+          "description": "The applicable-law scope a request asked for (``scope=applicable``) and the widening it applied, so\nthat nothing is widened silently: for a place within a country, the country (``within``) whose law it\nadded whole and whose memberships and treaty consents it assessed; each body the country has a reviewed\nmembership of, with whether it held on the date (only the law of bodies ``held`` was added), how many\nrecords of regional bodies and treaties were admitted, and how many were left out, by relation.",
           "properties": {
             "jurisdiction_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -9861,7 +9861,7 @@
         },
         "ChangesSummary": {
           "additionalProperties": true,
-          "description": "What later laws did to a record's words, before any part is read (legal-status plan, Phase 2B):\nhow many reviewed changes, the parts they touch, and how many no public text includes.",
+          "description": "What later laws did to a record's words, before any part is read: how many reviewed changes, the parts\nthey touch, and how many no public text includes.",
           "properties": {
             "total": {
               "minimum": 1,
@@ -9935,7 +9935,7 @@
         },
         "LinkedAct": {
           "additionalProperties": true,
-          "description": "A public record a checked link names (EDT-01), such as a national act that domesticates a treaty or\ntransposes a directive.",
+          "description": "A public record a checked link names, such as a national act that domesticates a treaty or transposes a\ndirective.",
           "properties": {
             "source_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -10076,7 +10076,7 @@
         },
         "ProvisionMatch": {
           "additionalProperties": true,
-          "description": "One part of a public text that a pinpoint names (API-04 provision lookup): its anchor, locator and\nexact span. /anchors/{anchor_id} gives its words.",
+          "description": "One part of a public text that a pinpoint names: its anchor, locator and exact span.\n/anchors/{anchor_id} gives its words.",
           "properties": {
             "anchor_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -10210,7 +10210,7 @@
         },
         "RegionalView": {
           "additionalProperties": true,
-          "description": "A regional instrument's legal effect, as its reviewed record states it (JUR-04, DAT-03).",
+          "description": "A regional instrument's legal effect, as its reviewed record states it.",
           "properties": {
             "organ": {
               "title": "Organ",
@@ -10602,7 +10602,7 @@
         },
         "TextHit": {
           "additionalProperties": true,
-          "description": "One passage of a published text that matches a search (OA-S1, RET-03): the part it is in, a\nsnippet of exact canonical bytes with its terms marked, and what quoting it asks for.",
+          "description": "One passage of a published text that matches a search: the part it is in, a snippet of exact canonical\nbytes with its terms marked, and what quoting it asks for.",
           "properties": {
             "anchor_id": {
               "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$",
@@ -10885,7 +10885,7 @@
         },
         "TreatyPartyView": {
           "additionalProperties": true,
-          "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked\nlink records as domesticating the treaty. Signature alone never binds (COR-01).",
+          "description": "One party to a treaty as its reviewed record lists it, with the acts of that state that a checked link\nrecords as domesticating the treaty. Signature alone never binds.",
           "properties": {
             "party": {
               "title": "Party",
@@ -10977,7 +10977,7 @@
         },
         "TreatyView": {
           "additionalProperties": true,
-          "description": "A treaty's status, as its reviewed record states it (JUR-04, DAT-03). ``parties`` is on the record\nand its anchors, never on an evidence unit; an empty list means none is recorded, never none exists.\nBeside it, the date the list is complete as of and where that is shown, when recorded: without it, a\nstate missing from the list is unknown, never not a party.",
+          "description": "A treaty's status, as its reviewed record states it. ``parties`` is on the record and its anchors,\nnever on an evidence unit; an empty list means none is recorded, never none exists. Beside it, the date\nthe list is complete as of and where that is shown, when recorded: without it, a state missing from the\nlist is unknown, never not a party.",
           "properties": {
             "adopted_by": {
               "anyOf": [
@@ -11068,7 +11068,7 @@
         }
       },
       "additionalProperties": true,
-      "description": "A page of a search over published texts' provisions (OA-S1). ``status`` tells no result apart from\na scope with no published text and from a search that could not run.",
+      "description": "A page of a search over published texts' provisions. ``status`` tells no result apart from a scope with\nno published text and from a search that could not run.",
       "properties": {
         "status": {
           "enum": [

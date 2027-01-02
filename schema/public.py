@@ -47,11 +47,12 @@ class AuthorityEvidence(WireModel):
     url: str | None = Field(**OMIT)
 
 
+# Design: LNG-03; DAT-07.
 class LanguageRuleView(WireModel):
-    """The instrument's own rule for divergence between its language versions (LNG-03, DAT-07), as its
-    record states it: ``stated``, with the rule, the language whose version prevails when it names one,
-    where it is stated and the evidence; ``not_stated``, the reviewed copy states none;
-    ``not_applicable``; or ``unknown``, nothing is recorded."""
+    """The instrument's own rule for divergence between its language versions, as its record states it:
+    ``stated``, with the rule, the language whose version prevails when it names one, where it is stated and
+    the evidence; ``not_stated``, the reviewed copy states none; ``not_applicable``; or ``unknown``, nothing
+    is recorded."""
 
     status: Literal["stated", "not_stated", "not_applicable", "unknown"]
     rule: str | None = Field(**OMIT)
@@ -69,8 +70,9 @@ class StatedDateView(WireModel):
     printed: str | None = Field(**OMIT)
 
 
+# Design: JUR-04; DAT-03.
 class RegionalView(WireModel):
-    """A regional instrument's legal effect, as its reviewed record states it (JUR-04, DAT-03)."""
+    """A regional instrument's legal effect, as its reviewed record states it."""
 
     organ: str
     legal_effect: Literal[*LEGAL_EFFECTS]
@@ -78,9 +80,10 @@ class RegionalView(WireModel):
     transposition_deadline: date | None = Field(**OMIT)
 
 
+# Design: EDT-01.
 class LinkedAct(WireModel):
-    """A public record a checked link names (EDT-01), such as a national act that domesticates a treaty or
-    transposes a directive."""
+    """A public record a checked link names, such as a national act that domesticates a treaty or transposes a
+    directive."""
 
     source_id: ID
     jurisdiction_id: ID
@@ -89,9 +92,10 @@ class LinkedAct(WireModel):
     effective_date: date | None = Field(**OMIT)
 
 
+# Design: COR-01.
 class TreatyPartyView(WireModel):
-    """One party to a treaty as its reviewed record lists it, with the acts of that state that a checked
-    link records as domesticating the treaty. Signature alone never binds (COR-01)."""
+    """One party to a treaty as its reviewed record lists it, with the acts of that state that a checked link
+    records as domesticating the treaty. Signature alone never binds."""
 
     party: str
     place: ID | None = Field(**OMIT)
@@ -103,11 +107,12 @@ class TreatyPartyView(WireModel):
     domesticated_by: tuple[LinkedAct, ...] = ()
 
 
+# Design: JUR-04; DAT-03.
 class TreatyView(WireModel):
-    """A treaty's status, as its reviewed record states it (JUR-04, DAT-03). ``parties`` is on the record
-    and its anchors, never on an evidence unit; an empty list means none is recorded, never none exists.
-    Beside it, the date the list is complete as of and where that is shown, when recorded: without it, a
-    state missing from the list is unknown, never not a party."""
+    """A treaty's status, as its reviewed record states it. ``parties`` is on the record and its anchors,
+    never on an evidence unit; an empty list means none is recorded, never none exists. Beside it, the date
+    the list is complete as of and where that is shown, when recorded: without it, a state missing from the
+    list is unknown, never not a party."""
 
     adopted_by: str | None = Field(**OMIT)
     depositary: str | None = Field(**OMIT)
@@ -118,9 +123,10 @@ class TreatyView(WireModel):
     parties_complete_evidence: AuthorityEvidence | None = Field(**OMIT)
 
 
+# Design: legal-status plan, Phase 2B.
 class ChangesSummary(WireModel):
-    """What later laws did to a record's words, before any part is read (legal-status plan, Phase 2B):
-    how many reviewed changes, the parts they touch, and how many no public text includes."""
+    """What later laws did to a record's words, before any part is read: how many reviewed changes, the parts
+    they touch, and how many no public text includes."""
 
     total: int = Field(ge=1)
     affected: tuple[str, ...]
@@ -133,9 +139,10 @@ class ChangesSummary(WireModel):
 SeriesKind = Literal["gazette", "gazette_supplement", "journal_officiel", "law_report", "court_record"]
 
 
+# Design: M11b-02.
 class SeriesRef(WireModel):
-    """The series a publication belongs to (M11b-02): a gazette or journal as a publication with an
-    identity of its own, under the name it goes by now."""
+    """The series a publication belongs to: a gazette or journal as a publication with an identity of its own,
+    under the name it goes by now."""
 
     id: ID
     name: str
@@ -177,9 +184,10 @@ class SeriesRelation(WireModel):
     effective: str | None = Field(**OMIT)
 
 
+# Design: M11b-02.
 class SeriesView(WireModel):
-    """A series OpenAlvary has checked and holds at least one public record of (M11b-02). It says what
-    the series is, never how much of it is held: there is no count of records and no list of issues."""
+    """A series OpenAlvary has checked and holds at least one public record of. It says what the series is,
+    never how much of it is held: there is no count of records and no list of issues."""
 
     id: ID
     name: str
@@ -212,9 +220,10 @@ class SourceView(Source):
     changes_summary: ChangesSummary | None = Field(**OMIT)
 
 
+# Design: M11b-02.
 class SourceDetail(SourceView):
-    """One record, as its own answer gives it (M11b-02): a record in a list, a search or a citation's
-    matches is a SourceView, and never says where it was published."""
+    """One record, as its own answer gives it: a record in a list, a search or a citation's matches is a
+    SourceView, and never says where it was published."""
 
     # Absent says nothing about whether the record was published anywhere: only that no appearance in a
     # series is checked and shown.
@@ -320,12 +329,13 @@ class SuspensionView(WireModel):
         return _with_bounds(data)
 
 
+# Design: JUR-04.
 class MembershipView(WireModel):
-    """One reviewed membership of the African Union or a regional body (JUR-04): the member, the body, the
-    first and last day it held (inclusive; no last day means it has not ended), each an EDTF date (a day,
-    a month, a year or a window) with its bounds, why it starts then (``basis``), the evidence, who
-    reviewed it when, and its suspensions from participation, as context. Membership alone never applies
-    the body's treaties to the member; a suspension never ends it."""
+    """One reviewed membership of the African Union or a regional body: the member, the body, the first and
+    last day it held (inclusive; no last day means it has not ended), each an EDTF date (a day, a month, a
+    year or a window) with its bounds, why it starts then (``basis``), the evidence, who reviewed it when, and
+    its suspensions from participation, as context. Membership alone never applies the body's treaties to the
+    member; a suspension never ends it."""
 
     id: ID
     member_id: ID
@@ -404,11 +414,12 @@ APPLICABILITY = Literal[
 ]
 
 
+# Design: JUR-03; JUR-04.
 class Applicability(WireModel):
-    """How a record relates to the law of a jurisdiction on a date (JUR-03, JUR-04), and what that rests on:
-    the reviewed memberships, the instrument's legal effect and the state's entry in the treaty's party
-    list. ``binds`` is ``bound``, ``not_bound`` or ``unknown``; whether the text is in force is
-    ``currentness``, a separate question. Never a decision of anyone's governing law."""
+    """How a record relates to the law of a jurisdiction on a date, and what that rests on: the reviewed
+    memberships, the instrument's legal effect and the state's entry in the treaty's party list. ``binds`` is
+    ``bound``, ``not_bound`` or ``unknown``; whether the text is in force is ``currentness``, a separate
+    question. Never a decision of anyone's governing law."""
 
     jurisdiction_id: ID
     as_of: date
@@ -422,13 +433,13 @@ class Applicability(WireModel):
     reasons: tuple[str, ...] = ()
 
 
+# Design: RSV-03.
 class ApplicableScope(WireModel):
     """The applicable-law scope a request asked for (``scope=applicable``) and the widening it applied, so
-    that nothing is widened silently (RSV-03): for a place within a country, the country (``within``) whose
-    law it added whole and whose memberships and treaty consents it assessed; each body the country has a
-    reviewed membership of, with whether it held on the date (only the law of bodies ``held`` was added),
-    how many records of regional bodies and treaties were admitted, and how many were left out, by
-    relation."""
+    that nothing is widened silently: for a place within a country, the country (``within``) whose law it
+    added whole and whose memberships and treaty consents it assessed; each body the country has a reviewed
+    membership of, with whether it held on the date (only the law of bodies ``held`` was added), how many
+    records of regional bodies and treaties were admitted, and how many were left out, by relation."""
 
     jurisdiction_id: ID
     within: ID | None = Field(**OMIT)
@@ -461,10 +472,11 @@ class SearchPage(SourcePage):
     notices: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
 
 
+# Design: API-02.
 class ExpressionView(WireModel):
-    """One language edition of a record (API-02 expressions): its public texts, the one to read when no
-    date is given, and what the edition is worth as law as its record states it, with where; ``unknown``
-    when the record states nothing. A preferred text is a reading default, never a claim of authority."""
+    """One language edition of a record: its public texts, the one to read when no date is given, and what the
+    edition is worth as law as its record states it, with where; ``unknown`` when the record states nothing. A
+    preferred text is a reading default, never a claim of authority."""
 
     expression_id: ID
     source_id: ID
@@ -482,9 +494,10 @@ class ExpressionPage(WireModel):
     items: tuple[ExpressionView, ...]
 
 
+# Design: API-02; OA-T3.
 class VersionSelection(WireModel):
-    """Which text a date and a language select (API-02, OA-T3): one, alternatives with the reason, or
-    none. Never an arbitrary preference: a text with no effective date is never taken to be in force."""
+    """Which text a date and a language select: one, alternatives with the reason, or none. Never an arbitrary
+    preference: a text with no effective date is never taken to be in force."""
 
     status: Literal["selected", "ambiguous", "none"]
     as_of: date | None = None
@@ -527,16 +540,18 @@ class RightsRevision(WireModel):
     record: RightsViewRecord
 
 
+# Design: OA-R1.
 class RightsHistory(WireModel):
-    """Every revision of a record's rights record, newest first, never edited (OA-R1)."""
+    """Every revision of a record's rights record, newest first, never edited."""
 
     source_id: ID
     revisions: tuple[RightsRevision, ...]
 
 
+# Design: API-04.
 class ProvisionMatch(WireModel):
-    """One part of a public text that a pinpoint names (API-04 provision lookup): its anchor, locator and
-    exact span. /anchors/{anchor_id} gives its words."""
+    """One part of a public text that a pinpoint names: its anchor, locator and exact span.
+    /anchors/{anchor_id} gives its words."""
 
     anchor_id: ID
     source_id: ID
@@ -674,9 +689,10 @@ RelationKind = Literal[
 ]
 
 
+# Design: EDT-01.
 class AssertionReview(WireModel):
-    """Who confirmed a judgment's citation, in what role and when: a structural review (the paragraph
-    cites that record or part), which anyone can check against the text (EDT-01)."""
+    """Who confirmed a judgment's citation, in what role and when: a structural review (the paragraph cites
+    that record or part), which anyone can check against the text."""
 
     level: Literal["structural"]
     reviewed_by: Nonempty
@@ -782,10 +798,10 @@ class CitationFindings(WireModel):
     unresolved: tuple[UnresolvedFinding, ...]
 
 
+# Design: EDT-06.
 class PropositionDecided(WireModel):
-    """What one opinion of a judgment decided in one passage (EDT-06): a reviewed proposition, approved
-    by a second account. The passage is the judgment's own words; the reviewers' summary of it is not
-    published."""
+    """What one opinion of a judgment decided in one passage: a reviewed proposition, approved by a second
+    account. The passage is the judgment's own words; the reviewers' summary of it is not published."""
 
     proposition_id: str
     state: Literal["reviewed", "unassessed"]
@@ -839,8 +855,9 @@ class SourceFindings(WireModel):
     next_cursor: str | None = None
 
 
+# Design: API-02.
 class StructurePage(WireModel):
-    """A page of one text version's structure in document order (API-02 /versions/{id}/structure)."""
+    """A page of one text version's structure in document order."""
 
     version_id: ID
     content_hash: Hash
@@ -849,12 +866,13 @@ class StructurePage(WireModel):
     next_cursor: str | None = None
 
 
+# Design: legal-status plan, Phase 2B.
 class UnappliedChange(WireModel):
-    """A reviewed change by a later law that reaches the part read and that the text served may not include
-    (legal-status plan, Phase 2B): it may affect the part, a part inside it, its numbering or a part next to
-    it. A repealed part may no longer be in force, and the words of any other changed part may not be
-    current. Read the amending words (``amending_anchor_id``) or every change (get_legal_changes) before
-    relying on the part, and tell the user."""
+    """A reviewed change by a later law that reaches the part read and that the text served may not include:
+    it may affect the part, a part inside it, its numbering or a part next to it. A repealed part may no
+    longer be in force, and the words of any other changed part may not be current. Read the amending words
+    (``amending_anchor_id``) or every change (get_legal_changes) before relying on the part, and tell the
+    user."""
 
     event_id: ID
     effect: Literal["substituted", "inserted", "repealed", "words_amended", "renumbered"]
@@ -885,10 +903,11 @@ class ChangeInText(WireModel):
     in_this_text: Literal["yes", "no", "partly", "unknown"]
 
 
+# Design: legal-status plan, Phase 2B.
 class LegalChangeView(WireModel):
-    """One reviewed change by a later law to a record's words (legal-status plan, Phase 2B), with whether
-    each of its published texts includes it. ``on_words_put_in``: the later law changed another law, in
-    words this record had put there; this record's own text did not change."""
+    """One reviewed change by a later law to a record's words, with whether each of its published texts
+    includes it. ``on_words_put_in``: the later law changed another law, in words this record had put there;
+    this record's own text did not change."""
 
     event_id: ID
     relation: Literal["direct", "on_words_put_in"] = "direct"
@@ -932,9 +951,10 @@ class LegalChangePage(WireModel):
     next_cursor: str | None = None
 
 
+# Design: API-02; DAT-06.
 class AnchorView(WireModel):
-    """One part of a text exactly (API-02 /anchors/{id}, DAT-06): its span, locator, hashes, offset unit,
-    citation and attribution, and the words of the span themselves."""
+    """One part of a text exactly: its span, locator, hashes, offset unit, citation and attribution, and the
+    words of the span themselves."""
 
     anchor_id: ID
     source_id: ID
@@ -966,9 +986,10 @@ class AnchorView(WireModel):
     warnings: tuple[str, ...] | None = Field(**OMIT)
 
 
+# Design: OA-S1; RET-03.
 class TextHit(WireModel):
-    """One passage of a published text that matches a search (OA-S1, RET-03): the part it is in, a
-    snippet of exact canonical bytes with its terms marked, and what quoting it asks for."""
+    """One passage of a published text that matches a search: the part it is in, a snippet of exact canonical
+    bytes with its terms marked, and what quoting it asks for."""
 
     anchor_id: ID
     source_id: ID
@@ -1016,9 +1037,10 @@ class SearchCoverage(WireModel):
     notice: str
 
 
+# Design: OA-S1.
 class TextSearchPage(WireModel):
-    """A page of a search over published texts' provisions (OA-S1). ``status`` tells no result apart from
-    a scope with no published text and from a search that could not run."""
+    """A page of a search over published texts' provisions. ``status`` tells no result apart from a scope with
+    no published text and from a search that could not run."""
 
     status: Literal["results", "no_result", "unsupported_scope", "degraded"]
     query: str
@@ -1039,10 +1061,11 @@ class TextSearchPage(WireModel):
 CURRENTNESS = Literal["in_force", "not_in_force", "partly_in_force", "unknown", "contested"]
 
 
+# Design: RSV-08; IDT-03.
 class Currentness(WireModel):
-    """Whether a part was in force at a date (RSV-08, IDT-03). ``basis`` says what the state rests on:
-    reviewed events covering this provision (``provision``), only the record's status for its whole text
-    (``record``), or nothing (``none``). A record-level state is never a claim about one provision."""
+    """Whether a part was in force at a date. ``basis`` says what the state rests on: reviewed events covering
+    this provision (``provision``), only the record's status for its whole text (``record``), or nothing
+    (``none``). A record-level state is never a claim about one provision."""
 
     state: CURRENTNESS
     basis: Literal["provision", "record", "none"]
@@ -1053,8 +1076,9 @@ class Currentness(WireModel):
     reasons: tuple[str, ...] = ()
 
 
+# Design: RSV-05.
 class RankingSignal(WireModel):
-    """One documented signal that moved a unit (RSV-05), with its value and effect."""
+    """One documented signal that moved a unit, with its value and effect."""
 
     name: Literal[
         "legal_status",
@@ -1068,9 +1092,10 @@ class RankingSignal(WireModel):
     effect: str
 
 
+# Design: RSV-05.
 class RankingExplanation(WireModel):
-    """Why a unit is where it is (RSV-05): the route, each arm's rank, the fused score, the band, the
-    signals applied and any diversification. Mechanical, never a legal justification."""
+    """Why a unit is where it is: the route, each arm's rank, the fused score, the band, the signals applied
+    and any diversification. Mechanical, never a legal justification."""
 
     position: int = Field(ge=1)
     router: str
@@ -1085,8 +1110,9 @@ class RankingExplanation(WireModel):
     diversification: tuple[str, ...] = ()
 
 
+# Design: RSV-06.
 class EvidenceDefinition(WireModel):
-    """A definition in force for a term the unit uses (RSV-06, derived): its exact words and span."""
+    """A definition in force for a term the unit uses (derived): its exact words and span."""
 
     term: str
     anchor_id: ID
@@ -1097,8 +1123,9 @@ class EvidenceDefinition(WireModel):
     span_hash: Hash
 
 
+# Design: RSV-06.
 class EvidenceReference(WireModel):
-    """A provision of the same text that the unit refers to by number (RSV-06, derived)."""
+    """A provision of the same text that the unit refers to by number (derived)."""
 
     pinpoint: str
     anchor_id: ID
@@ -1158,10 +1185,11 @@ class EvidenceBearing(WireModel):
     rests_on: tuple[CourtQuote, ...] = ()
 
 
+# Design: CPR-04.
 class EvidenceCourt(WireModel):
-    """For a decision: its court in the court register that answers for the jurisdiction asked about
-    (CPR-04), with the court's own review, and how its decisions bear on other courts on the date assessed.
-    ``bears_on`` lists only reviewed relations: nothing is guessed."""
+    """For a decision: its court in the court register that answers for the jurisdiction asked about, with the
+    court's own review, and how its decisions bear on other courts on the date assessed. ``bears_on`` lists
+    only reviewed relations: nothing is guessed."""
 
     id: str
     name: str
@@ -1171,11 +1199,12 @@ class EvidenceCourt(WireModel):
     bears_on: tuple[EvidenceBearing, ...] = ()
 
 
+# Design: RSV-05.
 class EvidenceAuthority(WireModel):
-    """The inputs to the authority signals (RSV-05): the instrument's place in its jurisdiction's
-    hierarchy (0 is highest), and for decisions the court's relation to the queried jurisdiction's
-    courts generally (on the question's matter, where it is known), with the court and its bearing on
-    other courts as its register records them."""
+    """The inputs to the authority signals: the instrument's place in its jurisdiction's hierarchy (0 is
+    highest), and for decisions the court's relation to the queried jurisdiction's courts generally (on the
+    question's matter, where it is known), with the court and its bearing on other courts as its register
+    records them."""
 
     document_type: str
     instrument_rank: int | None = Field(**OMIT)
@@ -1192,10 +1221,11 @@ class EvidenceLinks(WireModel):
     text: str
 
 
+# Design: RSV-07.
 class EvidenceUnit(WireModel):
-    """One unit of legal evidence (RSV-07): which part of which published text, its exact words (or an
-    excerpt within the byte budget), the hashes to check them, where it is in the original file and
-    where to read it, what quoting asks for, whether it was in force, and why it ranks where it does."""
+    """One unit of legal evidence: which part of which published text, its exact words (or an excerpt within
+    the byte budget), the hashes to check them, where it is in the original file and where to read it, what
+    quoting asks for, whether it was in force, and why it ranks where it does."""
 
     anchor_id: ID
     source_id: ID
@@ -1303,9 +1333,10 @@ class CatalogueMatch(WireModel):
     official_url: str
 
 
+# Design: RSV-07.
 class EvidencePack(WireModel):
-    """The retrieval service's answer (RSV-07): ordered evidence a generator can cite, with everything
-    needed to check it and the revisions it depends on. Never a generated answer."""
+    """The retrieval service's answer: ordered evidence a generator can cite, with everything needed to check
+    it and the revisions it depends on. Never a generated answer."""
 
     schema_version: Literal["oa-evidence-1"] = "oa-evidence-1"
     status: Literal["results", "no_result", "unsupported_scope", "degraded"]
@@ -1319,9 +1350,10 @@ class EvidencePack(WireModel):
     applicability: ApplicableScope | None = Field(**OMIT)
 
 
+# Design: RSV-08.
 class CheckItem(WireModel):
-    """A cited part to check (RSV-08): its anchor, or its text version and locator, with the span hash
-    the client holds, the date to assess it at and, to ask whether it binds there, a jurisdiction."""
+    """A cited part to check: its anchor, or its text version and locator, with the span hash the client
+    holds, the date to assess it at and, to ask whether it binds there, a jurisdiction."""
 
     anchor_id: ID | None = None
     version_id: ID | None = None
@@ -1345,14 +1377,15 @@ class CheckRequest(WireModel):
     items: tuple[CheckItem, ...] = Field(min_length=1, max_length=100)
 
 
+# Design: owner decision, 2026-10-22; D2, 2026-12-06; api.applicable.
 class CheckResult(WireModel):
     """What became of a cited part: ``unchanged``; ``newer_version`` (a later text of the same expression,
-    with the same locator's anchor there and whether its words are identical); ``span_mismatch`` (the
-    hash sent is not this part's); ``unavailable`` (not public now, or never: not told apart); or, only
-    for a keyed caller, ``withdrawn`` (its text was public and was withdrawn for a reason that may be
-    told; owner decision, 2026-10-22), and for every caller ``withdrawn`` with ``reason_code`` ``merged``
-    and ``merged_into`` where its record was merged into another that is public (D2, 2026-12-06). Asked with a jurisdiction, ``applicability`` says whether the
-    record binds there on the date (api.applicable)."""
+    with the same locator's anchor there and whether its words are identical); ``span_mismatch`` (the hash
+    sent is not this part's); ``unavailable`` (not public now, or never: not told apart); or, only for a keyed
+    caller, ``withdrawn`` (its text was public and was withdrawn for a reason that may be told), and for every
+    caller ``withdrawn`` with ``reason_code`` ``merged`` and ``merged_into`` where its record was merged into
+    another that is public. Asked with a jurisdiction, ``applicability`` says whether the record binds there
+    on the date."""
 
     index: int = Field(ge=0)
     result: Literal["unchanged", "newer_version", "span_mismatch", "unavailable", "withdrawn"]
@@ -1466,12 +1499,13 @@ class CourtDeclarationView(CourtEntry):
 REGISTER_REVIEW_STATE = Literal["unreviewed", "partly_reviewed", "reviewed"]
 
 
+# Design: CPR-04; JUR-03; JUR-04.
 class CourtRegisterView(WireModel):
-    """A jurisdiction's court register (CPR-04, JUR-03, JUR-04): its courts with their levels and appeal
-    routes, how each court's decisions bear on the others, whether precedent binds there at all, and for
-    a regional or continental body the states its courts reach. Every entry with its own review and its
-    sources. A relation answers ``unknown`` until it has its own doctrinal review; ``recorded`` is what
-    awaits review, and ``rests_on`` the words it rests on."""
+    """A jurisdiction's court register: its courts with their levels and appeal routes, how each court's
+    decisions bear on the others, whether precedent binds there at all, and for a regional or continental body
+    the states its courts reach. Every entry with its own review and its sources. A relation answers
+    ``unknown`` until it has its own doctrinal review; ``recorded`` is what awaits review, and ``rests_on``
+    the words it rests on."""
 
     jurisdiction: str
     review_state: REGISTER_REVIEW_STATE
@@ -1686,10 +1720,11 @@ class ReceiptFindings(WireModel):
     qualifications_total: int | None = Field(**OMIT)
 
 
+# Design: legal-status plan, Phase 2B; DAT-08.
 class Receipt(WireModel):
-    """Signed deterministic verification receipt: oa-receipt-1, or oa-receipt-2 when the part checked
-    carries later changes its text may not include (legal-status plan, Phase 2B; DAT-08: a new major
-    version, so a verifier of oa-receipt-1 never reads such a receipt as current wording)."""
+    """Signed deterministic verification receipt: oa-receipt-1, or oa-receipt-2 when the part checked carries
+    later changes its text may not include (a new major version, so a verifier of oa-receipt-1 never reads
+    such a receipt as current wording)."""
 
     schema_version: Literal["oa-receipt-1", "oa-receipt-2"] = "oa-receipt-1"
     receipt_id: Nonempty
