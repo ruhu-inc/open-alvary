@@ -1,4 +1,4 @@
-"""Each worked-on document's summary and page tasks, kept in the review database between copies of the workbench.
+"""Each worked-on document's summary, page tasks and place in publishing, kept in the review database between copies of the workbench.
 
 A new copy used to open every document anyone had worked on before its lists were ready: 912 seconds for 55,322
 documents on 30 December 2026, most of it after the copy had begun taking visitors, when it has little processor of
@@ -71,9 +71,9 @@ class Kept:
                 reading = [reading, found and [found.st_mtime_ns, found.st_size]]
         return _digest([stamp, document, str(place), self._headers[id(manifest)], reading, self._settings])
 
-    def take(self, document: dict, stamp: tuple) -> tuple[dict, list[dict], bool] | None:
-        """The summary and tasks kept for a document as its review now stands, and whether this very code made
-        them; None where there are none."""
+    def take(self, document: dict, stamp: tuple) -> tuple[dict, list[dict], list | None, bool] | None:
+        """The summary, tasks and place in publishing kept for a document as its review now stands, and whether
+        this very code made them; None where there are none."""
         if self._found is None:
             try:
                 self._found = self.store.kept_summaries(SHAPE)
@@ -84,19 +84,20 @@ class Kept:
         if found is None or found[0] != self.key(document, stamp):
             return None
         _, made_by, body = found
-        return body["row"], [_task(t, datetime.fromisoformat) for t in body["tasks"]], made_by == code()
+        tasks = [_task(t, datetime.fromisoformat) for t in body["tasks"]]
+        return body["row"], tasks, body.get("place"), made_by == code()
 
-    def add(self, made: list[tuple[dict, tuple, dict, list[dict]]]) -> None:
-        """Keep these: (document, stamp, summary, tasks). One that would not come back the same is left out."""
+    def add(self, made: list[tuple[dict, tuple, dict, list[dict], list | None]]) -> None:
+        """Keep these: (document, stamp, summary, tasks, place). One that would not come back the same is left out."""
         rows = []
-        for document, stamp, row, tasks in made:
-            body = {"row": row, "tasks": [_task(t, datetime.isoformat) for t in tasks]}
+        for document, stamp, row, tasks, place in made:
+            body = {"row": row, "tasks": [_task(t, datetime.isoformat) for t in tasks], "place": place}
             try:
                 same = json.loads(json.dumps(body))
                 back = [_task(t, datetime.fromisoformat) for t in same["tasks"]]
             except (TypeError, ValueError):
                 continue
-            if same["row"] == row and back == tasks:
+            if same["row"] == row and back == tasks and same["place"] == place:
                 rows.append(
                     {"act_id": document["id"], "key": self.key(document, stamp), "code": code(), "body": body}
                 )

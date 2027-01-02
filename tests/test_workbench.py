@@ -1190,6 +1190,45 @@ def test_after_a_release_the_lists_show_the_summaries_kept_while_they_are_made_a
     assert store.kept_summaries(kept_summaries.SHAPE + 1) == {}
 
 
+def approved_and_listed(world):
+    approver = signed_in(world, "approver@example.org")
+    save(approver, resolutions={flag_id(): {"decision": "use_check", "reader": "mineru"}})
+    save(approver, page=2, units=[{"kind": "paragraph", "text": "2. Citation."}])
+    confirm_details(approver)
+    assert approve(approver).json()["revision"] == 1
+    [country] = approver.get("/api/publishing").json()["countries"]
+    assert [d["id"] for d in country["documents"]] == [ACT]
+    return country
+
+
+def test_the_publishing_page_opens_no_document_whose_summary_is_kept(world, monkeypatch):
+    store, library = world
+    shown = approved_and_listed(world)
+    second = signed_in(world, "approver@example.org")
+    with monkeypatch.context() as closed:
+        for name in ("reading", "act"):
+            closed.setattr(library, name, lambda act_id: pytest.fail("a document was opened"))
+        assert second.get("/api/publishing").json()["countries"] == [shown]
+    # Changed since its approval: made again, and no longer shown as it was.
+    save(second, page=2, expected=1, units=[{"kind": "paragraph", "text": "2. Citation and start."}])
+    assert second.get("/api/publishing").json()["countries"][0]["documents"] == []
+
+
+def test_the_publishing_page_makes_a_summary_an_earlier_release_kept_without_its_place(world, monkeypatch):
+    store, library = world
+    shown = approved_and_listed(world)
+    with store.engine.begin() as db:
+        body = json.loads(db.execute(text("SELECT body FROM kept_summary")).scalar_one())
+        assert body.pop("place")
+        db.execute(text("UPDATE kept_summary SET body = :body"), {"body": json.dumps(body)})
+    later = signed_in(world, "approver@example.org")
+    assert later.get("/api/publishing").json()["countries"] == [shown]
+    assert next(iter(store.kept_summaries(kept_summaries.SHAPE).values()))[2]["place"]
+    with monkeypatch.context() as closed:
+        closed.setattr(library, "reading", lambda act_id: pytest.fail("opened a second time"))
+        assert later.get("/api/publishing").json()["countries"] == [shown]
+
+
 def test_an_earlier_releases_summary_does_not_stand_when_it_cannot_be_made_again(world, monkeypatch, capsys):
     store, library = world
     save(signed_in(world, "reviewer@example.org"))

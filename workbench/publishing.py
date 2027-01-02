@@ -11,8 +11,6 @@ owner's decisions, as the run itself decides it.
 """
 
 import os
-import threading
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
@@ -388,8 +386,44 @@ def start_job(name: str) -> None:
         raise RuntimeError(f"Cloud Run refused to start the publish job ({response.status_code})")
 
 
-def install(app: FastAPI, store, library, state, relying) -> None:
-    """The Publishing page's API. `state(act)` is the review state (workbench.review)."""
+def place(act: dict, now: dict, history) -> list[dict] | None:
+    """What standing() needs of an approved document, as [document, review state] in plain JSON: small enough
+    to keep with its summary (workbench.kept_summaries), so the Publishing page opens no document. `history()`
+    gives every decision on it. None where nobody has approved it."""
+    head = now.get("head")
+    if not head:
+        return None
+    found = edit(now, history)
+    view, values = now.get("view") or {}, (now.get("view") or {}).get("values") or {}
+    component = (now.get("component") or {}).get("values") or {}
+    read = ("profile.anonymisation", "profile.parties", "publication.url", "publication.name")
+    return [
+        {key: act.get(key) for key in ("id", "work", "jurisdiction", "title", "text_held")},
+        {
+            "head": _dated({key: head.get(key) for key in ("decision", "revision", "created_at")}),
+            "approved": now.get("approved"),
+            "ready": bool((now.get("readiness") or {}).get("ready")),
+            "edit": found and {**found, "decisions": [_dated(d) for d in found["decisions"]]},
+            "component": {
+                "values": {k: component[k] for k in ("component_role", "component_key") if k in component}
+            },
+            "view": {
+                "family": view.get("family"),
+                "kind": view.get("kind"),
+                "values": {key: values.get(key) for key in read},
+                "absent": view.get("absent"),
+            },
+        },
+    ]
+
+
+def _dated(row: dict) -> dict:
+    at = row.get("created_at")
+    return {**row, "created_at": at.isoformat() if isinstance(at, datetime) else at}
+
+
+def install(app: FastAPI, store, places, relying) -> None:
+    """The Publishing page's API. `places(ids)` gives each of these documents with its place()."""
 
     def reader(request: Request, *, write: bool = False) -> dict:
         found = auth.current(request, store, write=write)
@@ -409,117 +443,21 @@ def install(app: FastAPI, store, library, state, relying) -> None:
             )
         return out
 
-    pub_cache: dict[str, tuple[tuple, tuple[str, dict, dict] | None]] = {}
-    pub_lock = threading.Lock()
-    pub_cache_lock = threading.Lock()
-
     @app.get("/api/publishing")
     def overview(request: Request):
         found = reader(request)
         statuses = store.publication_statuses()
         countries: dict[str, dict] = {}
-        approved_ids = sorted(store.approved_ids())
-        candidates = [act_id for act_id in approved_ids if library.has(act_id)]
-
-        with pub_lock:
-            acts = store.activity_stamps()
-            details = store.detail_stamps()
-            comp_stamps = store.component_detail_stamps()
-            loaded: list[tuple[str, dict, dict]] = []
-            misses: list[tuple[str, str, tuple]] = []
-            for act_id in candidates:
-                listed = library.listed(act_id) if hasattr(library, "listed") else {}
-                wid = listed.get("work") or act_id
-                stamp = (acts.get(act_id), details.get(wid), comp_stamps.get(act_id))
-                with pub_cache_lock:
-                    cached = pub_cache.get(act_id)
-                if cached is not None and cached[0] == stamp:
-                    if cached[1] is not None:
-                        loaded.append(cached[1])
-                else:
-                    misses.append((act_id, wid, stamp))
-
-            if misses:
-                comp_by_act = store.latest_component_details_all()
-                chunk_size = 100
-                for start in range(0, len(misses), chunk_size):
-                    chunk = misses[start : start + chunk_size]
-                    miss_ids = [act_id for act_id, _, _ in chunk]
-                    miss_works = [wid for _, wid, _ in chunk]
-                    pages_by_act = store.latest_pages_for(miss_ids)
-                    details_by_work = store.latest_details_for(miss_works)
-                    approvals_by_act = store.latest_approvals_for(miss_ids)
-                    structures_by_act = store.structures_for(miss_ids)
-
-                    def _load_one(
-                        item: tuple[str, str, tuple],
-                        _pages=pages_by_act,
-                        _details=details_by_work,
-                        _approvals=approvals_by_act,
-                        _structures=structures_by_act,
-                    ) -> tuple[str, dict, dict] | None:
-                        act_id, wid, stamp = item
-                        act = library.act(act_id)
-                        if not (act.get("jurisdiction") or ""):
-                            with pub_cache_lock:
-                                pub_cache[act_id] = (stamp, None)
-                            return None
-                        prefetched = {
-                            "latest": _pages.get(act_id, {}),
-                            "record": _details.get(act.get("work") or act_id),
-                            "component_record": comp_by_act.get(act_id),
-                            "approvals": _approvals.get(act_id, []),
-                            "structure": _structures.get(act_id),
-                        }
-                        now = state(act, prefetched=prefetched)
-                        # Keep only the compact fields standing() needs so large reading/final payloads
-                        # are released immediately and never accumulate across hundreds of documents.
-                        slim_act = {
-                            "id": act_id,
-                            "work": act.get("work"),
-                            "jurisdiction": act.get("jurisdiction"),
-                            "title": act.get("title"),
-                            "text_held": act.get("text_held"),
-                        }
-                        slim_now = {
-                            "edit": edit(now, lambda: store.approvals(act_id)),
-                            "ready": bool((now.get("readiness") or {}).get("ready")),
-                            "head": now.get("head"),
-                            "approved": now.get("approved"),
-                            "component": now.get("component"),
-                            "view": {
-                                "family": (now.get("view") or {}).get("family"),
-                                "kind": (now.get("view") or {}).get("kind"),
-                                "values": {
-                                    key: ((now.get("view") or {}).get("values") or {}).get(key)
-                                    for key in (
-                                        "profile.anonymisation",
-                                        "profile.parties",
-                                        "publication.url",
-                                        "publication.name",
-                                    )
-                                },
-                                "absent": (now.get("view") or {}).get("absent"),
-                            },
-                        }
-                        entry = (act_id, slim_act, slim_now)
-                        with pub_cache_lock:
-                            pub_cache[act_id] = (stamp, entry)
-                        return entry
-
-                    if len(chunk) > 4:
-                        with ThreadPoolExecutor(max_workers=6) as pool:
-                            raw_loaded = list(pool.map(_load_one, chunk))
-                    else:
-                        raw_loaded = [_load_one(item) for item in chunk]
-                    loaded.extend(item for item in raw_loaded if item is not None)
+        loaded = places(store.approved_ids())
         approved_main_works: set[str] = set()
-        for act_id, act, now in loaded:
+        for act_id, (act, now) in loaded:
             comp = (now.get("component") or {}).get("values") or {}
             if comp.get("component_role", "main") == "main" and now.get("approved"):
                 approved_main_works.add(act.get("work") or act_id)
-        for act_id, act, now in loaded:
-            code = act.get("jurisdiction") or ""
+        for act_id, (act, now) in loaded:
+            code = act.get("jurisdiction")
+            if not code:
+                continue
             country = countries.setdefault(
                 code,
                 {

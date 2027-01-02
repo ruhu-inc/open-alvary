@@ -859,7 +859,7 @@ kept_summary = Table(
     Column("shape", Integer, nullable=False),
     Column("key", String(64), nullable=False),  # all it was made from but the code
     Column("code", String(64), nullable=False),  # the code that made it
-    Column("body", JSON, nullable=False),  # {"row": …, "tasks": […]}
+    Column("body", JSON, nullable=False),  # {"row": …, "tasks": […], "place": …}
     Column("made_at", Moment(), nullable=False),
 )
 

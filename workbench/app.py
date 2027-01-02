@@ -803,10 +803,10 @@ def create_app(
             out.extend(built)
         return out
 
-    # Each worked-on document's summary (the home page and the list) and page tasks (the work queue),
-    # from one reading of it, kept until its review changes: here, and in the review database for the next
+    # Each worked-on document's summary (the home page and the list), page tasks (the work queue) and place in
+    # publishing (the Publishing page; None where nobody approved it, or an earlier release did not keep it), from one reading of it, kept until its review changes: here, and in the review database for the next
     # copy (workbench.kept_summaries).
-    kept: dict[str, tuple[tuple, dict, list[dict]]] = {}
+    kept: dict[str, tuple[tuple, dict, list[dict], list | None]] = {}
     kept_lock = threading.Lock()
     between_copies = kept_summaries.Kept(store, library)
     earlier: dict[str, dict] = {}  # documents whose summary an earlier release made: shown until made again
@@ -826,11 +826,12 @@ def create_app(
         return stamp
 
     def build_summaries(documents: list[dict], stamps: dict[str, tuple | None]) -> list:
-        """The summary and page tasks of each document, kept for the next copy as they are made."""
+        """The summary, page tasks and place of each document, kept for the next copy as they are made."""
         began = store.activity_began()
 
-        def build(document: dict, prefetched: dict, last_event) -> tuple[dict, list[dict]]:
-            now = state(library.act(document["id"]), prefetched=prefetched)
+        def build(document: dict, prefetched: dict, last_event) -> tuple[dict, list[dict], list | None]:
+            act = library.act(document["id"])
+            now = state(act, prefetched=prefetched)
             row = document_summary(document, now=now, last_event=last_event)
             tasks = queue.page_tasks(
                 listed(document), now["readiness"], now["latest"], began.get(document["id"])
@@ -839,6 +840,7 @@ def create_app(
             return (
                 {k: v for k, v in row.items() if not k.startswith("_")},
                 [{**t, "started": started} for t in tasks],
+                publishing_section.place(act, now, lambda: store.approvals(document["id"])),
             )
 
         def done(chunk: list[dict], built: list) -> None:
@@ -848,13 +850,13 @@ def create_app(
 
         return in_batches(documents, build, events=True, done=done)
 
-    def worked_on() -> list[tuple[dict, tuple[dict, list[dict]] | None]]:
-        """Every document with its summary and page tasks, or None for one nobody has worked on: the
+    def worked_on() -> list[tuple[dict, tuple[dict, list[dict], list | None] | None]]:
+        """Every document with its summary, page tasks and place, or None for one nobody has worked on: the
         worked-on ones built in batches and kept until they change. One request builds at a time;
         another waits and then finds them kept."""
         with kept_lock:
             stamp_of = review_stamps()
-            found: list[tuple[dict, tuple[dict, list[dict]] | None]] = []
+            found: list[tuple[dict, tuple[dict, list[dict], list | None] | None]] = []
             to_build: list[tuple[int, dict]] = []
             stamps: dict[str, tuple | None] = {}
             for index, document in enumerate(library.documents()):
@@ -862,9 +864,9 @@ def create_app(
                 stamp = stamp_of(document)
                 before = None if stamp is None else kept.get(doc_id)
                 if stamp is not None and before is None and (taken := between_copies.take(document, stamp)):
-                    row, tasks, current = taken
+                    *made, current = taken
                     if current or renewing.is_set():
-                        before = kept[doc_id] = (stamp, row, tasks)
+                        before = kept[doc_id] = (stamp, *made)
                         if not current:
                             earlier[doc_id] = document
                 if before is not None and before[0] == stamp:
@@ -876,11 +878,24 @@ def create_app(
                     stamps[doc_id] = stamp
 
             built_now = build_summaries([document for _, document in to_build], stamps)
-            for (index, document), (row, tasks) in zip(to_build, built_now, strict=True):
-                kept[document["id"]] = (stamps[document["id"]], row, tasks)
+            for (index, document), made in zip(to_build, built_now, strict=True):
+                kept[document["id"]] = (stamps[document["id"]], *made)
                 earlier.pop(document["id"], None)
-                found[index] = (document, (row, tasks))
+                found[index] = (document, made)
             return found
+
+    def make_again(chunk: list[dict]) -> list:
+        """Make these documents' summaries afresh while the lists show the ones before them."""
+        stamp_of = review_stamps()
+        stamps = {document["id"]: stamp_of(document) for document in chunk}
+        built = build_summaries(chunk, stamps)
+        with kept_lock:
+            for document, made in zip(chunk, built, strict=True):
+                # One a visitor had made since, from a later save, stands.
+                shown, stamp = kept.get(document["id"]), stamps[document["id"]]
+                if earlier.pop(document["id"], None) is not None or (shown and shown[0] == stamp):
+                    kept[document["id"]] = (stamp, *made)
+        return built
 
     def renew_earlier() -> int:
         """Make again the summaries an earlier release made, a hundred at a time, while the lists show them."""
@@ -890,18 +905,28 @@ def create_app(
                 chunk = [earlier[doc_id] for doc_id in list(earlier)[:100]]
             if not chunk:
                 return renewed
-            stamp_of = review_stamps()
-            stamps = {document["id"]: stamp_of(document) for document in chunk}
-            built = build_summaries(chunk, stamps)
-            with kept_lock:
-                for document, (row, tasks) in zip(chunk, built, strict=True):
-                    # One a visitor had made since, from a later save, stands.
-                    if earlier.pop(document["id"], None) is not None:
-                        kept[document["id"]] = (stamps[document["id"]], row, tasks)
+            make_again(chunk)
             renewed += len(chunk)
 
     def summaries() -> list[dict]:
         return [both[0] if both else untouched(document) for document, both in worked_on()]
+
+    def places(ids: set[str]) -> list[tuple[str, list[dict]]]:
+        """Where each of these documents stands for publishing, by id. One whose summary an earlier release
+        made without it is made again now."""
+        found, without = {}, []
+        for document, both in worked_on():
+            if document["id"] in ids and both:
+                if both[2] is None:
+                    without.append(document)
+                else:
+                    found[document["id"]] = both[2]
+        for start in range(0, len(without), 100):
+            chunk = without[start : start + 100]
+            for document, made in zip(chunk, make_again(chunk), strict=True):
+                if made[2] is not None:
+                    found[document["id"]] = made[2]
+        return sorted(found.items())
 
     passages = case_law.Paragraphs(store, library)
 
@@ -3345,7 +3370,7 @@ def create_app(
     traffic_section.install(app, store, access)
     reader_reports_section.install(app, store, library, access, review)
     operators_section.install(app, store, relying)
-    publishing_section.install(app, store, library, state, relying)
+    publishing_section.install(app, store, places, relying)
 
     @app.exception_handler(HTTPException)
     async def problems(request: Request, error: HTTPException):
